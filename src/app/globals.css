@@ -628,3 +628,27 @@ input[type="password"]::-ms-clear {
   width: 0;
   height: 0;
 }
+.align-sentence {
+  background: color-mix(in srgb, var(--md-primary-container) 45%, transparent);
+  border-radius: 3px;
+  transition: background-color 150ms ease;
+}
+
+.align-phrase {
+  background: var(--md-primary-container);
+  color: var(--md-on-primary-container);
+  border-radius: 3px;
+  box-shadow: inset 0 -2px 0 var(--md-primary);
+  transition: background-color 150ms ease;
+}
+
+.align-self {
+  border-radius: 3px;
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--md-primary) 70%, transparent);
+  background: color-mix(in srgb, var(--md-primary) 12%, transparent);
+}
+
+.align-backdrop,
+.align-backdrop * {
+  color: transparent !important;
+}

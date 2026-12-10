@@ -5,14 +5,18 @@ import { usePopupStore } from "@/store/popupStore";
 import { useSettingsStore } from "@/store/settingsStore";
 import { API_PROVIDERS, useTranslatorStore } from "@/store/translatorStore";
 import type { ApiProvider } from "@/store/translatorStore";
-import {
-  translateText,
-  validateApiKey,
-  detectLanguageSimple,
-  getSmartTargetLang,
-} from "@/lib/translate";
+import { translateText, validateApiKey, isFreeProvider } from "@/lib/translate";
+import { detectLanguage, pickFallbackTarget } from "@/lib/detect";
 import { loadCache } from "@/lib/settingsCache";
 import LanguageSelector from "@/components/LanguageSelector";
+import InteractiveTranslatedText from "@/components/InteractiveTranslatedText";
+import SyncStatus from "@/components/SyncStatus";
+import HighlightedText from "@/components/HighlightedText";
+import ResizeHandles from "@/components/ResizeHandles";
+import { wordAt } from "@/lib/align";
+import { fixKeyboardLayout, switchSystemLayout as switchOsLayout } from "@/lib/layout";
+import { useAlignedHighlight, getElementSelection } from "@/hooks/useAlignedHighlight";
+import { useEditSync } from "@/hooks/useEditSync";
 import DropdownPortal from "@/components/DropdownPortal";
 import {
   X,
@@ -43,6 +47,13 @@ export default function PopupPage() {
     showKeyInput,
     keyInputValue,
     keySaveStatus,
+    detectedLanguage,
+    sourceSelection,
+    sourceSelectionIsClick,
+    targetSelection,
+    setSourceSelection,
+    setTargetSelection,
+    setDetectedLanguage,
     setClipboardText,
     setTranslatedText,
     setSourceLang,
@@ -55,7 +66,7 @@ export default function PopupPage() {
     reset,
   } = usePopupStore();
 
-  const { activeApi, setActiveApi, loadFromStore, setApiKey, saveToStore } =
+  const { activeApi, setActiveApi, loadFromStore, setApiKey, saveToStore, providerModes } =
     useSettingsStore();
 
   const [copied, setCopied] = useState(false);
@@ -66,6 +77,8 @@ export default function PopupPage() {
   const [isResetting, setIsResetting] = useState(false);
   const [isPinned, setIsPinned] = useState(true);
   const [isEditingInput, setIsEditingInput] = useState(false);
+  const [replaceError, setReplaceError] = useState<string | null>(null);
+  const [layoutFix, setLayoutFix] = useState<{ original: string; from: string; to: string } | null>(null);
   const initRef = useRef(false);
   const translatorSelectRef = useRef<HTMLDivElement>(null);
   const editTextareaRef = useRef<HTMLTextAreaElement>(null);
@@ -73,10 +86,9 @@ export default function PopupPage() {
   const translatorBtnRef = useRef<HTMLButtonElement>(null);
   const translatorPortalRef = useRef<HTMLDivElement>(null);
   const retranslateTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const requestIdRef = useRef(0);
 
-  const isFreeMode =
-    activeApi === "google" ||
-    activeApi === "bing";
+  const isFreeMode = isFreeProvider(activeApi, providerModes[activeApi]);
 
   useEffect(() => {
     function handleClickOutside(event: MouseEvent) {
@@ -96,25 +108,42 @@ export default function PopupPage() {
       const { readText } = await import(
         "@tauri-apps/plugin-clipboard-manager"
       );
-      const text = await readText();
-      if (text) {
+      const raw = await readText();
+      if (raw) {
+        const layoutSettings = useSettingsStore.getState();
+        const fix = layoutSettings.autoFixLayout ? fixKeyboardLayout(raw) : null;
+        const text = fix ? fix.text : raw;
+        if (fix && layoutSettings.switchSystemLayout) switchOsLayout(fix.to);
+        setLayoutFix(fix ? { original: raw, from: fix.changes[0].from, to: fix.changes[0].to } : null);
+        let savedSource: string | undefined;
+        let savedTarget: string | undefined;
+        try {
+          const store = await loadCache();
+          savedSource = await store.get<string>("popupSourceLang");
+          savedTarget = await store.get<string>("popupTargetLang");
+        } catch {}
+
+        let source = savedSource || "auto";
+        let target = savedTarget || "en";
+
+        const detected = detectLanguage(text);
+        if (detected && detected === target) {
+          if (source !== "auto" && source !== detected) {
+            target = source;
+            source = detected;
+          } else {
+            target = pickFallbackTarget(detected, [source]);
+          }
+        } else if (detected && source !== "auto" && source !== detected) {
+          source = "auto";
+        }
+
         setTranslatedText("");
         setError(null);
         setIsEditing(false);
-        
+        setSourceLang(source);
+        setTargetLang(target);
         setClipboardText(text);
-
-        const detected = detectLanguageSimple(text);
-        const smartTarget = getSmartTargetLang(detected);
-        setTargetLang(smartTarget);
-
-        try {
-          const store = await loadCache();
-          const savedSource = await store.get<string>("popupSourceLang");
-          const savedTarget = await store.get<string>("popupTargetLang");
-          if (savedSource) setSourceLang(savedSource);
-          if (savedTarget) setTargetLang(savedTarget);
-        } catch {}
       }
     } catch {
       setClipboardText("(Could not read clipboard)");
@@ -138,8 +167,10 @@ export default function PopupPage() {
       try {
         const { getCurrentWindow } = await import("@tauri-apps/api/window");
         const win = getCurrentWindow();
-        unlisten = await win.listen("popup-refresh", () => {
+        unlisten = await win.listen("popup-refresh", async () => {
           reset();
+          setReplaceError(null);
+          await useSettingsStore.getState().loadFromStore();
           setIsEditing(false);
           setIsEditingInput(false);
           readClipboard();
@@ -153,13 +184,17 @@ export default function PopupPage() {
   }, [readClipboard, reset]);
 
   const doTranslate = useCallback(async () => {
+    const requestId = ++requestIdRef.current;
     const text = usePopupStore.getState().clipboardText;
-    if (!text.trim() || text === "(Could not read clipboard)") return;
+    if (!text.trim() || text === "(Could not read clipboard)") {
+      setIsTranslating(false);
+      return;
+    }
 
     const settingsState = useSettingsStore.getState();
     const api = settingsState.activeApi;
     const apiKey = settingsState.apiKeys[api];
-    const isFree = api === "google" || api === "bing";
+    const isFree = isFreeProvider(api, settingsState.providerModes[api]);
 
     if (!apiKey && !isFree) {
       setError(
@@ -172,24 +207,33 @@ export default function PopupPage() {
     setError(null);
     setIsEditing(false);
 
+    const { sourceLang: from, targetLang: to } = usePopupStore.getState();
+
     try {
-      const result = await translateText(
-        text,
-        usePopupStore.getState().sourceLang,
-        usePopupStore.getState().targetLang,
-        api,
-        apiKey,
-        isFree
-      );
+      const result = await translateText(text, from, to, api, apiKey, isFree);
+      if (requestId !== requestIdRef.current) return;
+
+      const detected = result.detectedLanguage;
+      if (from === "auto") setDetectedLanguage(detected);
+      if (from === "auto" && detected && detected === to) {
+        const fallback = pickFallbackTarget(detected, []);
+        if (fallback !== to) {
+          setTargetLang(fallback);
+          return;
+        }
+      }
+
       setTranslatedText(result.translatedText);
     } catch (e) {
+      if (requestId !== requestIdRef.current) return;
       setError(e instanceof Error ? e.message : String(e) || "Translation failed");
     } finally {
-      setIsTranslating(false);
+      if (requestId === requestIdRef.current) setIsTranslating(false);
     }
-  }, [setTranslatedText, setIsTranslating, setError]);
+  }, [setTranslatedText, setIsTranslating, setError, setTargetLang, setDetectedLanguage]);
 
   useEffect(() => {
+    if (usePopupStore.getState().isTranslationLocked()) return;
     if (clipboardText && clipboardText !== "(Could not read clipboard)") {
       if (isEditingInput) {
         if (retranslateTimerRef.current) clearTimeout(retranslateTimerRef.current);
@@ -204,6 +248,116 @@ export default function PopupPage() {
       }
     }
   }, [clipboardText, sourceLang, targetLang, activeApi, doTranslate, isEditingInput]);
+
+  const sourceParagraphRef = useRef<HTMLParagraphElement>(null);
+  const committedRef = useRef("");
+  const commitTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const hasSource = !!clipboardText && clipboardText !== "(Could not read clipboard)";
+
+  const highlight = useAlignedHighlight({
+    sourceText: hasSource ? clipboardText : "",
+    translatedText,
+    selection: sourceSelection,
+    sourceLang: sourceLang === "auto" ? detectedLanguage ?? "" : sourceLang,
+    targetLang,
+  });
+
+  const resolvedSourceLang = sourceLang === "auto" ? detectedLanguage ?? "" : sourceLang;
+  const reverse = useAlignedHighlight({
+    sourceText: translatedText,
+    translatedText: hasSource ? clipboardText : "",
+    selection: targetSelection,
+    sourceLang: targetLang,
+    targetLang: resolvedSourceLang,
+  });
+  const reversePhraseRef = useRef(reverse.phrase);
+  reversePhraseRef.current = reverse.phrase;
+
+  useEffect(() => {
+    const mark = sourceParagraphRef.current?.querySelector(".align-phrase, .align-sentence");
+    mark?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  }, [reverse.phrase, reverse.sentence]);
+
+  const { sync, applyEdit: syncEdit, undo } = useEditSync({
+    getSnapshot: () => {
+      const st = usePopupStore.getState();
+      return {
+        source: st.clipboardText,
+        translation: st.translatedText,
+        sourceLang: st.sourceLang === "auto" ? st.detectedLanguage : st.sourceLang,
+        targetLang: st.targetLang,
+        selection: st.sourceSelection,
+      };
+    },
+    write: (source, translation) => usePopupStore.getState().setSyncedTexts(source, translation),
+    phrase: highlight.phrase,
+    getHint: () => {
+      const sel = usePopupStore.getState().targetSelection;
+      const src = reversePhraseRef.current;
+      return sel && src ? { source: src, target: sel } : null;
+    },
+    sourceText: clipboardText,
+    isLocked: () => usePopupStore.getState().isTranslationLocked(),
+  });
+
+  const applyEdit = (newText: string) => {
+    if (!hasSource) return;
+    committedRef.current = newText;
+    syncEdit(newText);
+  };
+
+  const flushEdit = () => {
+    clearTimeout(commitTimerRef.current);
+    if (isEditing && editText !== committedRef.current) applyEdit(editText);
+  };
+
+  const handleUndo = () => {
+    const restored = undo();
+    if (restored === null) return;
+    committedRef.current = restored;
+    if (isEditing) setEditText(restored);
+  };
+
+  useEffect(() => () => clearTimeout(commitTimerRef.current), []);
+
+  useEffect(() => {
+    if (isEditing && translatedText !== committedRef.current) {
+      committedRef.current = translatedText;
+      setEditText(translatedText);
+    }
+  }, [translatedText, isEditing]);
+
+  const reportSourceSelection = () => {
+    const sel = getElementSelection(sourceParagraphRef.current);
+    if (sel) setSourceSelection(sel);
+  };
+
+  const pickSourceWordAt = (x: number, y: number) => {
+    const el = sourceParagraphRef.current;
+    if (!el || !hasSource) return;
+    const doc = document as Document & {
+      caretRangeFromPoint?: (x: number, y: number) => globalThis.Range | null;
+      caretPositionFromPoint?: (x: number, y: number) => { offsetNode: Node; offset: number } | null;
+    };
+    let node: Node | null = null;
+    let offset = 0;
+    const r = doc.caretRangeFromPoint?.(x, y);
+    if (r) {
+      node = r.startContainer;
+      offset = r.startOffset;
+    } else {
+      const p = doc.caretPositionFromPoint?.(x, y);
+      if (p) {
+        node = p.offsetNode;
+        offset = p.offset;
+      }
+    }
+    if (!node || !el.contains(node)) return;
+    const pre = document.createRange();
+    pre.selectNodeContents(el);
+    pre.setEnd(node, offset);
+    setSourceSelection(wordAt(clipboardText, pre.toString().length), true);
+  };
 
   const handleCopy = async () => {
     const textToCopy = isEditing ? editText : translatedText;
@@ -237,8 +391,11 @@ export default function PopupPage() {
         await navigator.clipboard.writeText(textToReplace);
       }
       const { invoke } = await import("@tauri-apps/api/core");
-      await invoke("close_popup_window");
-      await invoke("simulate_paste");
+      try {
+        await invoke("replace_selection");
+      } catch (e) {
+        setReplaceError(`Replace failed: ${typeof e === "string" ? e : (e as Error)?.message ?? e}`);
+      }
     } catch {
       console.error("Failed to replace");
     }
@@ -247,7 +404,7 @@ export default function PopupPage() {
   const handleClose = async () => {
     try {
       const { invoke } = await import("@tauri-apps/api/core");
-      await invoke("close_popup_window");
+      await invoke("close_popup_window", { restoreFocus: true });
     } catch {
       window.close();
     }
@@ -295,6 +452,8 @@ export default function PopupPage() {
   };
 
   const handleStartEdit = () => {
+    if (!translatedText) return;
+    committedRef.current = translatedText;
     setEditText(translatedText);
     setIsEditing(true);
     setTimeout(() => {
@@ -335,6 +494,7 @@ export default function PopupPage() {
       className="flex flex-col select-none relative bg-surface text-foreground rounded-(--md-shape-md) overflow-clip"
       style={{ height: "100vh", minHeight: 0 }}
     >
+      <ResizeHandles />
       <div
         data-tauri-drag-region
         className="flex items-center justify-between px-4 py-2 shrink-0 bg-surface-high border-b border-(--md-outline-variant) rounded-t-(--md-shape-md)"
@@ -448,8 +608,13 @@ export default function PopupPage() {
             }}
             onKeyDown={(e) => {
               if (e.key === "Escape") {
+                e.stopPropagation();
                 setIsEditingInput(false);
               }
+            }}
+            onSelect={(e) => {
+              const { selectionStart: start, selectionEnd: end, value } = e.currentTarget;
+              setSourceSelection(start !== end && value.slice(start, end).trim() ? { start, end } : null);
             }}
             className="w-full leading-snug text-xs text-secondary bg-transparent border-none outline-none resize-none select-text"
             rows={1}
@@ -463,13 +628,33 @@ export default function PopupPage() {
           />
         ) : (
           <p
-            className="leading-snug line-clamp-3 text-xs text-secondary cursor-text select-text"
-            onClick={() => {
+            ref={sourceParagraphRef}
+            className="leading-snug text-xs text-secondary cursor-text select-text whitespace-pre-wrap"
+            onMouseUp={reportSourceSelection}
+            onKeyUp={reportSourceSelection}
+            onClick={(e) => {
+              if (getElementSelection(sourceParagraphRef.current)) return;
+              pickSourceWordAt(e.clientX, e.clientY);
+            }}
+            onDoubleClick={() => {
+              setSourceSelection(null);
               setIsEditingInput(true);
               setTimeout(() => inputTextareaRef.current?.focus(), 50);
             }}
+            title="Click a word or select text to highlight its translation, double-click to edit"
           >
-            {clipboardText || "No clipboard text"}
+            {hasSource ? (
+              <HighlightedText
+                text={clipboardText}
+                marks={[
+                  { range: reverse.sentence, className: "align-sentence" },
+                  { range: reverse.phrase, className: "align-phrase" },
+                  { range: sourceSelectionIsClick ? sourceSelection : null, className: "align-self" },
+                ]}
+              />
+            ) : (
+              clipboardText || "No clipboard text"
+            )}
           </p>
         )}
       </div>
@@ -504,16 +689,40 @@ export default function PopupPage() {
           <textarea
             ref={editTextareaRef}
             value={editText}
-            onChange={(e) => setEditText(e.target.value)}
-            className="w-full h-full leading-snug text-[13px] text-foreground bg-transparent border-none outline-none resize-none"
+            onChange={(e) => {
+              const value = e.target.value;
+              setEditText(value);
+              clearTimeout(commitTimerRef.current);
+              commitTimerRef.current = setTimeout(() => applyEdit(value), 1000);
+            }}
+            onBlur={flushEdit}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") {
+                e.stopPropagation();
+                e.preventDefault();
+                flushEdit();
+                setIsEditing(false);
+              }
+            }}
+            spellCheck={false}
+            className="w-full h-full leading-snug text-[13px] text-foreground bg-transparent border-none outline-none resize-none select-text"
           />
         ) : (
           <div className="flex items-start gap-2">
-            <p
-              className="leading-snug text-[13px] text-foreground flex-1"
+            <div
+              className="leading-snug text-[13px] text-foreground flex-1 min-w-0 whitespace-pre-wrap"
+              onDoubleClick={handleStartEdit}
             >
-              {translatedText}
-            </p>
+              <InteractiveTranslatedText
+                key={translatedText}
+                translatedText={translatedText}
+                onSelectAlternative={applyEdit}
+                highlight={highlight}
+                targetLang={targetLang}
+                onPickRange={setTargetSelection}
+                compact
+              />
+            </div>
             {translatedText && (
               <button
                 onClick={handleStartEdit}
@@ -526,6 +735,40 @@ export default function PopupPage() {
           </div>
         )}
       </div>
+
+      {layoutFix && (
+        <div className="px-4 py-1.5 shrink-0 text-[11px] text-secondary border-t border-(--md-outline-variant) flex items-center gap-2">
+          <span className="flex-1 truncate" title={`${layoutFix.from} → ${layoutFix.to}`}>
+            Layout fixed: “{layoutFix.from.length > 18 ? layoutFix.from.slice(0, 17) + "…" : layoutFix.from}” → “
+            {layoutFix.to.length > 18 ? layoutFix.to.slice(0, 17) + "…" : layoutFix.to}”
+          </span>
+          <button
+            onClick={() => {
+              setClipboardText(layoutFix.original);
+              setLayoutFix(null);
+            }}
+            className="shrink-0 underline text-primary hover:opacity-80"
+            title="Use the text exactly as copied"
+          >
+            Undo
+          </button>
+        </div>
+      )}
+
+      {replaceError && (
+        <div className="px-4 py-1.5 shrink-0 text-[11px] text-error border-t border-(--md-outline-variant) flex items-start gap-2">
+          <span className="flex-1 leading-snug">{replaceError}</span>
+          <button onClick={() => setReplaceError(null)} className="shrink-0 opacity-80 hover:opacity-100" title="Dismiss">
+            <X size={12} />
+          </button>
+        </div>
+      )}
+
+      {sync.status !== "idle" && (
+        <div className="px-4 py-1.5 shrink-0 text-[11px] text-secondary border-t border-(--md-outline-variant)">
+          <SyncStatus sync={sync} onUndo={handleUndo} compact />
+        </div>
+      )}
 
       {showKeyInput && !isFreeMode && (
         <div

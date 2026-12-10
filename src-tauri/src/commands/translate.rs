@@ -1,4 +1,40 @@
 use serde::{Deserialize, Serialize};
+use std::sync::OnceLock;
+use std::time::Duration;
+
+const BROWSER_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36";
+
+async fn provider_error(provider: &str, response: reqwest::Response) -> String {
+    let status = response.status();
+    if status == reqwest::StatusCode::TOO_MANY_REQUESTS {
+        return format!(
+            "{provider} is temporarily limiting requests from your network (429 Too Many Requests). \
+             Switch to another translator or try again in a few minutes."
+        );
+    }
+    let body = response.text().await.unwrap_or_default();
+    let body = body.trim();
+    if body.is_empty() || body.starts_with('<') {
+        format!("{provider} API error ({status})")
+    } else {
+        let short: String = body.chars().take(300).collect();
+        format!("{provider} API error ({status}): {short}")
+    }
+}
+
+fn http_client() -> &'static reqwest::Client {
+    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+    CLIENT.get_or_init(|| {
+        reqwest::Client::builder()
+            .user_agent(BROWSER_UA)
+            .http1_only()
+            .connect_timeout(Duration::from_secs(10))
+            .timeout(Duration::from_secs(30))
+            .pool_idle_timeout(Duration::from_secs(90))
+            .build()
+            .unwrap_or_else(|_| reqwest::Client::new())
+    })
+}
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -29,25 +65,25 @@ pub struct TranslateResponse {
 
 #[tauri::command]
 pub async fn translate_text(request: TranslateRequest) -> Result<TranslateResponse, String> {
-    let client = reqwest::Client::new();
+    let client = http_client();
 
     match request.api {
-        ApiProvider::Deepl => Deepl::translate(&client, &request).await,
-        ApiProvider::Google => Google::translate(&client, &request).await,
-        ApiProvider::Bing => Bing::translate(&client, &request).await,
-        ApiProvider::Lara => Lara::translate(&client, &request).await,
+        ApiProvider::Deepl => Deepl::translate(client, &request).await,
+        ApiProvider::Google => Google::translate(client, &request).await,
+        ApiProvider::Bing => Bing::translate(client, &request).await,
+        ApiProvider::Lara => Lara::translate(client, &request).await,
     }
 }
 
 #[tauri::command]
 pub async fn validate_api_key(api: ApiProvider, api_key: String) -> Result<bool, String> {
-    let client = reqwest::Client::new();
+    let client = http_client();
 
     match api {
-        ApiProvider::Deepl => Deepl::validate(&client, &api_key).await,
-        ApiProvider::Google => Google::validate(&client, &api_key).await,
-        ApiProvider::Bing => Bing::validate(&client, &api_key).await,
-        ApiProvider::Lara => Lara::validate(&client, &api_key).await,
+        ApiProvider::Deepl => Deepl::validate(client, &api_key).await,
+        ApiProvider::Google => Google::validate(client, &api_key).await,
+        ApiProvider::Bing => Bing::validate(client, &api_key).await,
+        ApiProvider::Lara => Lara::validate(client, &api_key).await,
     }
 }
 
@@ -93,10 +129,10 @@ impl TranslationProvider for Deepl {
 
         let mut params = vec![
             ("text", req.text.clone()),
-            ("target_lang", req.to.to_uppercase()),
+            ("target_lang", deepl_target_code(&req.to)),
         ];
         if req.from != "auto" {
-            params.push(("source_lang", req.from.to_uppercase()));
+            params.push(("source_lang", deepl_source_code(&req.from)));
         }
 
         let response = client
@@ -108,11 +144,7 @@ impl TranslationProvider for Deepl {
             .map_err(|e| format!("DeepL request failed: {}", e))?;
 
         if !response.status().is_success() {
-            return Err(format!(
-                "DeepL API error ({}): {}",
-                response.status(),
-                response.text().await.unwrap_or_default()
-            ));
+            return Err(provider_error("DeepL", response).await);
         }
 
         let body: DeepLResponse = response
@@ -151,7 +183,22 @@ impl TranslationProvider for Deepl {
     }
 }
 
+fn deepl_target_code(lang: &str) -> String {
+    match lang.to_lowercase().as_str() {
+        "en" => "EN-US".to_string(),
+        "pt" => "PT-PT".to_string(),
+        "zh" => "ZH-HANS".to_string(),
+        other => other.to_uppercase(),
+    }
+}
+
+fn deepl_source_code(lang: &str) -> String {
+    lang.split(['-', '_']).next().unwrap_or(lang).to_uppercase()
+}
+
 // google
+
+const GOOGLE_GET_LIMIT: usize = 1800;
 
 impl TranslationProvider for Google {
     async fn translate(
@@ -160,27 +207,35 @@ impl TranslationProvider for Google {
     ) -> Result<TranslateResponse, String> {
         let sl = if req.from == "auto" { "auto" } else { &req.from };
 
-        let response = client
-            .get("https://translate.googleapis.com/translate_a/single")
-            .query(&[
-                ("client", "gtx"),
-                ("sl", sl),
-                ("tl", &req.to),
-                ("dt", "t"),
-                ("dt", "bd"),
-                ("dt", "at"),
-                ("q", &req.text),
-            ])
+        const URL: &str = "https://translate.googleapis.com/translate_a/single";
+        let params: [(&str, &str); 6] = [
+            ("client", "gtx"),
+            ("sl", sl),
+            ("tl", &req.to),
+            ("dt", "t"),
+            ("dt", "bd"),
+            ("dt", "at"),
+        ];
+
+        let request = if req.text.len() > GOOGLE_GET_LIMIT {
+            client
+                .post(URL)
+                .query(&params)
+                .form(&[("q", req.text.as_str())])
+        } else {
+            client
+                .get(URL)
+                .query(&params)
+                .query(&[("q", req.text.as_str())])
+        };
+
+        let response = request
             .send()
             .await
             .map_err(|e| format!("Google request failed: {}", e))?;
 
         if !response.status().is_success() {
-            return Err(format!(
-                "Google API error ({}): {}",
-                response.status(),
-                response.text().await.unwrap_or_default()
-            ));
+            return Err(provider_error("Google", response).await);
         }
 
         let body: serde_json::Value = response
@@ -299,39 +354,22 @@ impl TranslationProvider for Bing {
         client: &reqwest::Client,
         req: &TranslateRequest,
     ) -> Result<TranslateResponse, String> {
-        let token = client
-            .get("https://edge.microsoft.com/translate/auth")
-            .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36 Edg/130.0.0.0")
-            .send()
-            .await
-            .map_err(|e| format!("Failed to get Bing auth token: {}", e))?
-            .text()
-            .await
-            .map_err(|e| format!("Failed to read Bing auth token: {}", e))?;
+        let from = if req.from == "auto" { String::new() } else { bing_lang_code(&req.from) };
+        let to = bing_lang_code(&req.to);
 
-        let mut url = format!(
-            "https://api-edge.cognitive.microsofttranslator.com/translate?api-version=3.0&to={}",
-            req.to
-        );
-        if req.from != "auto" {
-            url.push_str(&format!("&from={}", req.from));
-        }
+        let body = serde_json::json!([escape_html_text(&req.text)]);
 
         let response = client
-            .post(&url)
-            .header("Authorization", format!("Bearer {}", token.trim()))
+            .post("https://edge.microsoft.com/translate/translatetext")
+            .query(&[("from", from.as_str()), ("to", to.as_str()), ("isEnterpriseClient", "false")])
             .header("Content-Type", "application/json")
-            .json(&serde_json::json!([{"Text": req.text}]))
+            .json(&body)
             .send()
             .await
             .map_err(|e| format!("Bing request failed: {}", e))?;
 
         if !response.status().is_success() {
-            return Err(format!(
-                "Bing API error ({}): {}",
-                response.status(),
-                response.text().await.unwrap_or_default()
-            ));
+            return Err(provider_error("Bing", response).await);
         }
 
         let items: Vec<BingResponseItem> = response
@@ -345,7 +383,7 @@ impl TranslationProvider for Bing {
             .ok_or("No translation found in Bing response")?;
 
         Ok(TranslateResponse {
-            translated_text: translation.text.clone(),
+            translated_text: unescape_html_text(&translation.text),
             detected_language: item
                 .detected_language
                 .as_ref()
@@ -357,6 +395,27 @@ impl TranslationProvider for Bing {
     async fn validate(_client: &reqwest::Client, _api_key: &str) -> Result<bool, String> {
         Ok(true)
     }
+}
+
+fn bing_lang_code(lang: &str) -> String {
+    match lang.to_lowercase().as_str() {
+        "zh" | "zh-cn" => "zh-Hans".to_string(),
+        "zh-tw" => "zh-Hant".to_string(),
+        "no" | "nb" => "nb".to_string(),
+        other => other.to_string(),
+    }
+}
+
+fn escape_html_text(text: &str) -> String {
+    text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+}
+
+fn unescape_html_text(text: &str) -> String {
+    text.replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&amp;", "&")
 }
 
 // lara
@@ -394,11 +453,7 @@ impl TranslationProvider for Lara {
             .map_err(|e| format!("Lara request failed: {}", e))?;
 
         if !response.status().is_success() {
-            return Err(format!(
-                "Lara API error ({}): {}",
-                response.status(),
-                response.text().await.unwrap_or_default()
-            ));
+            return Err(provider_error("Lara", response).await);
         }
 
         let body: LaraResponse = response

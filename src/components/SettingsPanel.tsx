@@ -26,6 +26,7 @@ import {
   Minus,
   Plus,
   Minimize2,
+  Languages,
 } from "lucide-react";
 
 export default function SettingsPanel() {
@@ -38,6 +39,10 @@ export default function SettingsPanel() {
     setAutostart,
     startMinimized,
     setStartMinimized,
+    autoFixLayout,
+    setAutoFixLayout,
+    switchSystemLayout,
+    setSwitchSystemLayout,
     apiKeys,
     setApiKey,
     activeApi,
@@ -497,6 +502,42 @@ export default function SettingsPanel() {
                     Start minimized to tray
                   </div>
                   <div className={`md-switch ${startMinimized ? "on" : ""}`}>
+                    <div className="md-switch-thumb" />
+                  </div>
+                </button>
+              )}
+
+              <button
+                onClick={async () => {
+                  setAutoFixLayout(!autoFixLayout);
+                  await saveToStore();
+                }}
+                className="md-card flex items-center justify-between cursor-pointer text-left"
+                title="“ghbdtn vbh” → “привет мир” when two or more words in a row are typed in the wrong layout"
+              >
+                <div className="flex items-center gap-3 text-sm text-foreground">
+                  <Keyboard size={18} />
+                  Fix text typed in the wrong layout
+                </div>
+                <div className={`md-switch ${autoFixLayout ? "on" : ""}`}>
+                  <div className="md-switch-thumb" />
+                </div>
+              </button>
+
+              {autoFixLayout && (
+                <button
+                  onClick={async () => {
+                    setSwitchSystemLayout(!switchSystemLayout);
+                    await saveToStore();
+                  }}
+                  className="md-card flex items-center justify-between cursor-pointer text-left"
+                  title="After fixing the text, switch the keyboard layout of the system too (KDE Plasma, Windows)"
+                >
+                  <div className="flex items-center gap-3 text-sm text-foreground">
+                    <Languages size={18} />
+                    Also switch the system keyboard layout
+                  </div>
+                  <div className={`md-switch ${switchSystemLayout ? "on" : ""}`}>
                     <div className="md-switch-thumb" />
                   </div>
                 </button>

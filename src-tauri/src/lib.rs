@@ -314,8 +314,12 @@ pub fn run() {
             commands::window::set_main_zoom,
             commands::window::set_popup_pinned,
             commands::window::simulate_paste,
+            commands::window::replace_selection,
+            commands::keyboard_layout::switch_keyboard_layout,
             commands::store::save_settings,
             commands::store::load_settings,
+            commands::thesaurus::thesaurus_lookup,
+            commands::thesaurus::thesaurus_download,
             commands::updater::download_and_install_update,
             set_open_hotkey,
             set_popup_hotkey,
@@ -546,6 +550,8 @@ fn setup_global_shortcut(app: &AppHandle) -> Result<(), Box<dyn std::error::Erro
 }
 
 async fn open_popup(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
+    commands::focus::remember_foreground();
+
     let (target_x, target_y) = if let Some((caret_x, caret_y)) = commands::cursor::get_caret_pos()
     {
         let bounds = commands::cursor::get_screen_bounds(app, caret_x, caret_y);

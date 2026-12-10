@@ -1,13 +1,64 @@
 import type { ApiProvider } from "@/store/translatorStore";
 import { Credentials, Translator } from "@translated/lara";
+import type { ProviderMode } from "@/store/settingsStore";
+import { normalizeLangCode } from "@/lib/detect";
+
+export function isFreeProvider(api: ApiProvider, mode?: ProviderMode): boolean {
+  return api === "google" || api === "bing" || mode === "web";
+}
 
 export interface TranslationResult {
   translatedText: string;
   detectedLanguage: string | null;
   alternatives: string[];
+  fallbackNotice?: string;
+}
+
+let googleLimitedUntil = 0;
+const GOOGLE_COOLDOWN_MS = 5 * 60 * 1000;
+
+export function isRateLimitError(e: unknown): boolean {
+  const msg = typeof e === "string" ? e : (e as Error)?.message ?? "";
+  return /\b429\b|Too Many Requests/i.test(msg);
+}
+
+export function markGoogleLimited() {
+  googleLimitedUntil = Date.now() + GOOGLE_COOLDOWN_MS;
+}
+
+export function isGoogleLimited(): boolean {
+  return Date.now() < googleLimitedUntil;
 }
 
 export async function translateText(
+  text: string,
+  from: string,
+  to: string,
+  api: ApiProvider,
+  apiKey: string,
+  useFreeApi: boolean = false
+): Promise<TranslationResult> {
+  const notice = "Google is limiting requests right now — translated with Microsoft Bing";
+
+  if (api === "google" && isGoogleLimited()) {
+    const result = await translateTextRaw(text, from, to, "bing", "", true);
+    return { ...result, detectedLanguage: normalizeLangCode(result.detectedLanguage), fallbackNotice: notice };
+  }
+
+  try {
+    const result = await translateTextRaw(text, from, to, api, apiKey, useFreeApi);
+    return { ...result, detectedLanguage: normalizeLangCode(result.detectedLanguage) };
+  } catch (e) {
+    if (api === "google" && isRateLimitError(e)) {
+      markGoogleLimited();
+      const result = await translateTextRaw(text, from, to, "bing", "", true);
+      return { ...result, detectedLanguage: normalizeLangCode(result.detectedLanguage), fallbackNotice: notice };
+    }
+    throw e;
+  }
+}
+
+async function translateTextRaw(
   text: string,
   from: string,
   to: string,
@@ -38,7 +89,7 @@ export async function translateText(
     const lara = new Translator(credentials);
 
     try {
-      const resp = await lara.translate(text, from === "auto" ? detectLanguageSimple(text) : from, to);
+      const resp = await lara.translate(text, from === "auto" ? null : from, to);
       const res = resp as unknown as Record<string, unknown>;
       
       let translatedText = text;
@@ -148,25 +199,4 @@ export async function validateApiKey(
   } catch {
     return false;
   }
-}
-
-export function detectLanguageSimple(text: string): string {
-  const cyrillicRegex = /[\u0400-\u04FF]/;
-  const cjkRegex = /[\u4E00-\u9FFF\u3040-\u309F\u30A0-\u30FF]/;
-  const arabicRegex = /[\u0600-\u06FF]/;
-  const koreanRegex = /[\uAC00-\uD7AF]/;
-  const thaiRegex = /[\u0E00-\u0E7F]/;
-  const devanagariRegex = /[\u0900-\u097F]/;
-
-  if (cyrillicRegex.test(text)) return "ru";
-  if (koreanRegex.test(text)) return "ko";
-  if (cjkRegex.test(text)) return "zh";
-  if (arabicRegex.test(text)) return "ar";
-  if (thaiRegex.test(text)) return "th";
-  if (devanagariRegex.test(text)) return "hi";
-  return "en";
-}
-
-export function getSmartTargetLang(detectedLang: string): string {
-  return detectedLang === "en" ? "ru" : "en";
 }
