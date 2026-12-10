@@ -63,6 +63,7 @@ export default function PopupPage() {
   const [isResetting, setIsResetting] = useState(false);
   const [isPinned, setIsPinned] = useState(true);
   const [isEditingInput, setIsEditingInput] = useState(false);
+  const [replaceError, setReplaceError] = useState<string | null>(null);
   const initRef = useRef(false);
   const translatorSelectRef = useRef<HTMLDivElement>(null);
   const editTextareaRef = useRef<HTMLTextAreaElement>(null);
@@ -148,6 +149,7 @@ export default function PopupPage() {
         const win = getCurrentWindow();
         unlisten = await win.listen("popup-refresh", async () => {
           reset();
+          setReplaceError(null);
           await useSettingsStore.getState().loadFromStore();
           setIsEditing(false);
           setIsEditingInput(false);
@@ -258,8 +260,11 @@ export default function PopupPage() {
         await navigator.clipboard.writeText(textToReplace);
       }
       const { invoke } = await import("@tauri-apps/api/core");
-      await invoke("close_popup_window");
-      await invoke("simulate_paste");
+      try {
+        await invoke("replace_selection");
+      } catch (e) {
+        setReplaceError(`Replace failed: ${typeof e === "string" ? e : (e as Error)?.message ?? e}`);
+      }
     } catch {
       console.error("Failed to replace");
     }
@@ -268,7 +273,7 @@ export default function PopupPage() {
   const handleClose = async () => {
     try {
       const { invoke } = await import("@tauri-apps/api/core");
-      await invoke("close_popup_window");
+      await invoke("close_popup_window", { restoreFocus: true });
     } catch {
       window.close();
     }
@@ -547,6 +552,15 @@ export default function PopupPage() {
           </div>
         )}
       </div>
+
+      {replaceError && (
+        <div className="px-4 py-1.5 shrink-0 text-[11px] text-error border-t border-(--md-outline-variant) flex items-start gap-2">
+          <span className="flex-1 leading-snug">{replaceError}</span>
+          <button onClick={() => setReplaceError(null)} className="shrink-0 opacity-80 hover:opacity-100" title="Dismiss">
+            <X size={12} />
+          </button>
+        </div>
+      )}
 
       {showKeyInput && !isFreeMode && (
         <div

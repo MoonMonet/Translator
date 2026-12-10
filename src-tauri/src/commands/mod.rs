@@ -1,4 +1,5 @@
 pub mod cursor;
+pub mod focus;
 pub mod store;
 pub mod translate;
 pub mod updater;

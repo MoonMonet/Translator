@@ -65,6 +65,8 @@ pub async fn open_popup_window(app: AppHandle) -> Result<(), String> {
         .map(|s| !s.trim().is_empty())
         .unwrap_or(false);
 
+    super::focus::remember_foreground();
+
     let (target_x, target_y) = calculate_popup_position(&app, has_text);
 
     if let Some(popup) = app.get_webview_window("popup") {
@@ -105,7 +107,10 @@ pub async fn open_popup_window(app: AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub async fn close_popup_window(app: AppHandle) -> Result<(), String> {
+pub async fn close_popup_window(app: AppHandle, restore_focus: Option<bool>) -> Result<(), String> {
+    if restore_focus.unwrap_or(false) {
+        super::focus::restore_foreground();
+    }
     if let Some(popup) = app.get_webview_window("popup") {
         #[cfg(target_os = "windows")]
         let _ = popup.set_skip_taskbar(true);
@@ -166,14 +171,60 @@ pub async fn set_popup_pinned(app: AppHandle, pinned: bool) -> Result<(), String
 }
 
 #[tauri::command]
+pub async fn replace_selection(app: AppHandle) -> Result<(), String> {
+    use std::time::Duration;
+
+    let restored = super::focus::restore_foreground();
+
+    if let Some(popup) = app.get_webview_window("popup") {
+        let _ = popup
+            .hide()
+            .inspect_err(|e| log::warn!("Failed to hide popup: {}", e));
+    }
+
+    if restored {
+        for attempt in 0..12 {
+            if super::focus::previous_is_foreground() {
+                break;
+            }
+            if attempt == 5 {
+                super::focus::restore_foreground();
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    } else {
+        log::warn!("Could not restore focus to the source window; pasting into the current one");
+    }
+
+    if let Err(e) = simulate_paste().await {
+        if let Some(popup) = app.get_webview_window("popup") {
+            let _ = popup.show();
+            let _ = popup.set_focus();
+        }
+        return Err(e);
+    }
+    Ok(())
+}
+
+#[tauri::command]
 pub async fn simulate_paste() -> Result<(), String> {
     #[cfg(target_os = "linux")]
     {
         if std::env::var("WAYLAND_DISPLAY").is_ok() {
-            return simulate_paste_wayland();
+            if super::focus::previous_is_foreground() {
+                return simulate_paste_xtest();
+            }
+            return match simulate_paste_wayland() {
+                Ok(()) => Ok(()),
+                Err(e) if super::focus::any_x11_window_focused() => simulate_paste_xtest().map_err(|_| e),
+                Err(e) => Err(e),
+            };
         }
     }
+    simulate_paste_xtest()
+}
 
+fn simulate_paste_xtest() -> Result<(), String> {
     use rdev::{simulate, EventType, Key};
     use std::thread;
     use std::time::Duration;
