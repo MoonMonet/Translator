@@ -37,6 +37,7 @@ It uses a sleek Material Design 3 interface, lives quietly in your system tray, 
 - **Auto-Detect & Auto-Translate:** Just paste or type. It figures out the language and translates as you go.
 - **See what matches what:** Select a word or phrase in the source and the matching sentence and phrase light up in the translation (main window and popup).
 - **Edit the translation, the source follows:** Click a word for alternatives or type your own, or edit the whole translation; the change is carried back into the source text (with Undo).
+- **Offline synonyms:** Click a word in the translation to see synonyms from the open-source [LibreOffice thesauri](https://github.com/LibreOffice/dictionaries) (English, Russian, German, French, Spanish, Italian, Portuguese, Polish, Ukrainian, Czech and more). Each dictionary is downloaded once on request and works offline; the dictionaries keep their own licenses.
 
 ## 🐧 Linux Support
 

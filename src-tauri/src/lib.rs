@@ -317,6 +317,8 @@ pub fn run() {
             commands::window::replace_selection,
             commands::store::save_settings,
             commands::store::load_settings,
+            commands::thesaurus::thesaurus_lookup,
+            commands::thesaurus::thesaurus_download,
             commands::updater::download_and_install_update,
             set_open_hotkey,
             set_popup_hotkey,

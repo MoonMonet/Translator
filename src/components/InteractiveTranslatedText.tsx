@@ -5,6 +5,7 @@ import { useState, useRef, useEffect } from "react";
 import { createPortal } from "react-dom";
 import type { Range } from "@/lib/align";
 import { quickTranslate } from "@/lib/quickTranslate";
+import SynonymsSection from "@/components/SynonymsSection";
 import { getElementSelection, type AlignHighlight } from "@/hooks/useAlignedHighlight";
 
 const overlaps = (r: Range | null, start: number, end: number) =>
@@ -19,6 +20,7 @@ function WordTokenWithPopup({
   wordState,
   highlightClass = "",
   compact = false,
+  lang,
 }: {
   highlightClass?: string;
   compact?: boolean;
@@ -34,6 +36,7 @@ function WordTokenWithPopup({
   const [popupStyle, setPopupStyle] = useState<React.CSSProperties>({});
   const [custom, setCustom] = useState("");
   const popupWidth = compact ? 232 : 272;
+  const cleanToken = token.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "");
 
   useEffect(() => {
     if (isOpen && tokenRef.current) {
@@ -78,6 +81,12 @@ function WordTokenWithPopup({
               <span className="truncate">{token}</span>
             </div>
           </div>
+
+          {cleanToken && (
+            <div className="pt-2.5">
+              <SynonymsSection word={cleanToken} lang={lang} onPick={onSelectAlternative} compact={compact} />
+            </div>
+          )}
 
           {(wordState?.loading || (wordState?.alts && wordState.alts.length > 0)) && (
           <div className="pt-2.5">
