@@ -1,11 +1,32 @@
-**Fixes:**
+**Additions**
 
-- **Fixed updater path handling for non-ASCII Windows usernames:** Paths with non-ASCII characters weren't sent correctly to the update script.
-- **Hide Ctrl+Enter hint:** Ctrl+Enter only triggers a manual translation, so the hint is hidden while auto-translate is on. (by [@gmcky](https://github.com/gmcky))
-- **Holding of popup hotkey:** Holding the popup hotkey (e.g. Ctrl+C) let OS key auto-repeat count as repeated presses, so a held combo opened the popup on its own. Track the trigger key as held and ignore repeats until it is released, so only real double-taps open the popup. (by [@gmcky](https://github.com/gmcky))
-- **All sizes of the app behave properly:** At high webview zoom / narrow window widths the main layout broke: the header title and controls overflowed, the language dropdown clipped at the viewport edge, and long output tokens pushed past the pane, so that was fixed. (by [@gmcky](https://github.com/gmcky)) (also tested on tiling windows managers on linux)
+- **Matching highlight.** Select text in the source and the matching sentence and exact phrase light up in the translation, and the other way round. One click selects a whole word in either field.
+- **Edit the translation, the source follows.** Pick an alternative, type your own word or edit the whole translation. The change is carried back into the source text, with Undo.
+- **Offline synonyms.** Click a word to see synonyms from the open LibreOffice thesauri (~19 languages). Each dictionary is downloaded once and then works offline. Words are matched by their base form.
+- **Keyboard layout fix.** `ghbdtn vbh` → `привет мир`, triggered by two wrong-layout words in a row, with Undo. It can also switch the system layout (Linux, Windows). Both are toggles in Settings.
+- **Swap from Auto-detect.** The swap button uses the detected language instead of being disabled.
+- **Google → Bing fallback.** When Google rate-limits requests, Bing translates instead and the status bar says so.
+- **Resizable windows.** Drag any edge to resize, with larger corner areas (Windows + Linux)
+- **Everything in the popup.** All of the above also works in the Ctrl+C+C popup, and it picks the translation direction based on the detected language.
 
-Big Thanks to [@gmcky](https://github.com/gmcky) that he helps this translator app with his own fixes! :)
+**Improvements & Fixes**
+
+**Translation:**
+- A slow, outdated result no longer overwrites a newer one.
+- Better language detection (franc-min plus script rules). Lara now detects the source language itself.
+- Network timeouts and a shared HTTP client: fewer Google blocks, and readable errors instead of an HTML page.
+- Long texts work with Google. DeepL language codes are fixed.
+- Bing works again through Microsoft's new endpoint.
+- Settings are written atomically, so the file can no longer get corrupted.
+
+**Popup:**
+- No double translation on open, and no translating into the same language.
+- The word alternatives window is no longer clipped. Replacing a word keeps its punctuation and capitalization.
+- **Replace** pastes back into the window the popup was opened from (Windows, Linux: X11, XWayland) and shows the reason if it fails.
+- Settings changed in the main window are picked up right away.
+- Layout detection is stricter: profanity, slang and rare words are no longer "fixed" by mistake.
+
+Big Thanks to [@dikson411](https://github.com/dikson411) that he helps this translator app with his own fixes! :)
 
 **Future plans:**
 
