@@ -10,6 +10,7 @@ interface PopupState {
   showKeyInput: boolean;
   keyInputValue: string;
   keySaveStatus: "idle" | "saving" | "success" | "error";
+  detectedLanguage: string | null;
 
   setClipboardText: (text: string) => void;
   setTranslatedText: (text: string) => void;
@@ -20,6 +21,7 @@ interface PopupState {
   setShowKeyInput: (show: boolean) => void;
   setKeyInputValue: (value: string) => void;
   setKeySaveStatus: (status: "idle" | "saving" | "success" | "error") => void;
+  setDetectedLanguage: (lang: string | null) => void;
   reset: () => void;
 }
 
@@ -33,6 +35,7 @@ export const usePopupStore = create<PopupState>((set) => ({
   showKeyInput: false,
   keyInputValue: "",
   keySaveStatus: "idle",
+  detectedLanguage: null,
 
   setClipboardText: (text: string) => set({ clipboardText: text }),
   setTranslatedText: (text: string) => set({ translatedText: text }),
@@ -43,6 +46,7 @@ export const usePopupStore = create<PopupState>((set) => ({
   setShowKeyInput: (show: boolean) => set({ showKeyInput: show }),
   setKeyInputValue: (value: string) => set({ keyInputValue: value }),
   setKeySaveStatus: (status) => set({ keySaveStatus: status }),
+  setDetectedLanguage: (lang) => set({ detectedLanguage: lang }),
   reset: () =>
     set({
       clipboardText: "",
@@ -51,5 +55,6 @@ export const usePopupStore = create<PopupState>((set) => ({
       showKeyInput: false,
       keyInputValue: "",
       keySaveStatus: "idle",
+      detectedLanguage: null,
     }),
 }));

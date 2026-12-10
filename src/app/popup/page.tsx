@@ -5,12 +5,8 @@ import { usePopupStore } from "@/store/popupStore";
 import { useSettingsStore } from "@/store/settingsStore";
 import { API_PROVIDERS, useTranslatorStore } from "@/store/translatorStore";
 import type { ApiProvider } from "@/store/translatorStore";
-import {
-  translateText,
-  validateApiKey,
-  detectLanguageSimple,
-  getSmartTargetLang,
-} from "@/lib/translate";
+import { translateText, validateApiKey, isFreeProvider } from "@/lib/translate";
+import { detectLanguage, pickFallbackTarget } from "@/lib/detect";
 import { loadCache } from "@/lib/settingsCache";
 import LanguageSelector from "@/components/LanguageSelector";
 import DropdownPortal from "@/components/DropdownPortal";
@@ -43,6 +39,7 @@ export default function PopupPage() {
     showKeyInput,
     keyInputValue,
     keySaveStatus,
+    setDetectedLanguage,
     setClipboardText,
     setTranslatedText,
     setSourceLang,
@@ -55,7 +52,7 @@ export default function PopupPage() {
     reset,
   } = usePopupStore();
 
-  const { activeApi, setActiveApi, loadFromStore, setApiKey, saveToStore } =
+  const { activeApi, setActiveApi, loadFromStore, setApiKey, saveToStore, providerModes } =
     useSettingsStore();
 
   const [copied, setCopied] = useState(false);
@@ -73,10 +70,9 @@ export default function PopupPage() {
   const translatorBtnRef = useRef<HTMLButtonElement>(null);
   const translatorPortalRef = useRef<HTMLDivElement>(null);
   const retranslateTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const requestIdRef = useRef(0);
 
-  const isFreeMode =
-    activeApi === "google" ||
-    activeApi === "bing";
+  const isFreeMode = isFreeProvider(activeApi, providerModes[activeApi]);
 
   useEffect(() => {
     function handleClickOutside(event: MouseEvent) {
@@ -98,23 +94,35 @@ export default function PopupPage() {
       );
       const text = await readText();
       if (text) {
+        let savedSource: string | undefined;
+        let savedTarget: string | undefined;
+        try {
+          const store = await loadCache();
+          savedSource = await store.get<string>("popupSourceLang");
+          savedTarget = await store.get<string>("popupTargetLang");
+        } catch {}
+
+        let source = savedSource || "auto";
+        let target = savedTarget || "en";
+
+        const detected = detectLanguage(text);
+        if (detected && detected === target) {
+          if (source !== "auto" && source !== detected) {
+            target = source;
+            source = detected;
+          } else {
+            target = pickFallbackTarget(detected, [source]);
+          }
+        } else if (detected && source !== "auto" && source !== detected) {
+          source = "auto";
+        }
+
         setTranslatedText("");
         setError(null);
         setIsEditing(false);
-        
+        setSourceLang(source);
+        setTargetLang(target);
         setClipboardText(text);
-
-        const detected = detectLanguageSimple(text);
-        const smartTarget = getSmartTargetLang(detected);
-        setTargetLang(smartTarget);
-
-        try {
-          const store = await loadCache();
-          const savedSource = await store.get<string>("popupSourceLang");
-          const savedTarget = await store.get<string>("popupTargetLang");
-          if (savedSource) setSourceLang(savedSource);
-          if (savedTarget) setTargetLang(savedTarget);
-        } catch {}
       }
     } catch {
       setClipboardText("(Could not read clipboard)");
@@ -153,13 +161,17 @@ export default function PopupPage() {
   }, [readClipboard, reset]);
 
   const doTranslate = useCallback(async () => {
+    const requestId = ++requestIdRef.current;
     const text = usePopupStore.getState().clipboardText;
-    if (!text.trim() || text === "(Could not read clipboard)") return;
+    if (!text.trim() || text === "(Could not read clipboard)") {
+      setIsTranslating(false);
+      return;
+    }
 
     const settingsState = useSettingsStore.getState();
     const api = settingsState.activeApi;
     const apiKey = settingsState.apiKeys[api];
-    const isFree = api === "google" || api === "bing";
+    const isFree = isFreeProvider(api, settingsState.providerModes[api]);
 
     if (!apiKey && !isFree) {
       setError(
@@ -172,22 +184,30 @@ export default function PopupPage() {
     setError(null);
     setIsEditing(false);
 
+    const { sourceLang: from, targetLang: to } = usePopupStore.getState();
+
     try {
-      const result = await translateText(
-        text,
-        usePopupStore.getState().sourceLang,
-        usePopupStore.getState().targetLang,
-        api,
-        apiKey,
-        isFree
-      );
+      const result = await translateText(text, from, to, api, apiKey, isFree);
+      if (requestId !== requestIdRef.current) return;
+
+      const detected = result.detectedLanguage;
+      if (from === "auto") setDetectedLanguage(detected);
+      if (from === "auto" && detected && detected === to) {
+        const fallback = pickFallbackTarget(detected, []);
+        if (fallback !== to) {
+          setTargetLang(fallback);
+          return;
+        }
+      }
+
       setTranslatedText(result.translatedText);
     } catch (e) {
+      if (requestId !== requestIdRef.current) return;
       setError(e instanceof Error ? e.message : String(e) || "Translation failed");
     } finally {
-      setIsTranslating(false);
+      if (requestId === requestIdRef.current) setIsTranslating(false);
     }
-  }, [setTranslatedText, setIsTranslating, setError]);
+  }, [setTranslatedText, setIsTranslating, setError, setTargetLang, setDetectedLanguage]);
 
   useEffect(() => {
     if (clipboardText && clipboardText !== "(Could not read clipboard)") {

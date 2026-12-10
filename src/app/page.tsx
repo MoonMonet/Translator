@@ -3,7 +3,7 @@
 import { useEffect, useCallback, useRef, useState } from "react";
 import { useTranslatorStore, API_PROVIDERS } from "@/store/translatorStore";
 import { useSettingsStore } from "@/store/settingsStore";
-import { translateText } from "@/lib/translate";
+import { translateText, isFreeProvider } from "@/lib/translate";
 import TranslatorInput from "@/components/TranslatorInput";
 import TranslatorOutput from "@/components/TranslatorOutput";
 import LanguageSelector from "@/components/LanguageSelector";
@@ -36,6 +36,7 @@ export default function Home() {
     useSettingsStore();
 
   const debounceRef = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const requestIdRef = useRef(0);
   const zoomSaveRef = useRef<ReturnType<typeof setTimeout>>(undefined);
   const [showChangelogModal, setShowChangelogModal] = useState(false);
 
@@ -129,15 +130,17 @@ export default function Home() {
     const state = useTranslatorStore.getState();
     const settingsState = useSettingsStore.getState();
 
+    const requestId = ++requestIdRef.current;
+
     if (!state.sourceText.trim()) {
       setTranslatedText("");
       setAlternatives([]);
+      setIsTranslating(false);
       return;
     }
 
     const apiKey = settingsState.apiKeys[state.activeApi];
-    const mode = settingsState.providerModes[state.activeApi];
-    const isFree = state.activeApi === "google" || state.activeApi === "bing" || mode === "web";
+    const isFree = isFreeProvider(state.activeApi, settingsState.providerModes[state.activeApi]);
 
     if (!apiKey && !isFree) {
       setError(`No API key set for ${API_PROVIDERS.find((p) => p.id === state.activeApi)?.name}. Go to Settings to add one.`);
@@ -157,15 +160,17 @@ export default function Home() {
         apiKey,
         isFree
       );
+      if (requestId !== requestIdRef.current) return;
       setTranslatedText(result.translatedText);
       setAlternatives(result.alternatives);
       if (result.detectedLanguage) {
         setDetectedLanguage(result.detectedLanguage);
       }
     } catch (e) {
+      if (requestId !== requestIdRef.current) return;
       setError(e instanceof Error ? e.message : String(e) || "Translation failed");
     } finally {
-      setIsTranslating(false);
+      if (requestId === requestIdRef.current) setIsTranslating(false);
     }
   }, [setTranslatedText, setIsTranslating, setError, setDetectedLanguage, setAlternatives]);
 
@@ -180,11 +185,14 @@ export default function Home() {
   }, [sourceText, sourceLang, targetLang, activeApi, autoTranslate]);
   useEffect(() => {
     if (!sourceText.trim()) {
+      requestIdRef.current++;
       setTranslatedText("");
       setError(null);
       setAlternatives([]);
+      setIsTranslating(false);
+      setDetectedLanguage(null);
     }
-  }, [sourceText, setTranslatedText, setError, setAlternatives]);
+  }, [sourceText, setTranslatedText, setError, setAlternatives, setIsTranslating, setDetectedLanguage]);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -389,7 +397,7 @@ export default function Home() {
           {!autoTranslate && " — Ctrl+Enter to translate"}
         </span>
         <span>
-          {!apiKeys[activeApi] && activeApi !== "google" && activeApi !== "bing" && providerModes[activeApi] !== "web" && (
+          {!apiKeys[activeApi] && !isFreeProvider(activeApi, providerModes[activeApi]) && (
             <span className="text-xs flex items-center gap-1.5 text-error">
               <TriangleAlert size={16} /> No API key —{" "}
               <button
