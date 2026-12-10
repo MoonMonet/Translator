@@ -315,6 +315,7 @@ pub fn run() {
             commands::window::set_popup_pinned,
             commands::window::simulate_paste,
             commands::window::replace_selection,
+            commands::keyboard_layout::switch_keyboard_layout,
             commands::store::save_settings,
             commands::store::load_settings,
             commands::thesaurus::thesaurus_lookup,

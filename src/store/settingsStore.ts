@@ -25,6 +25,8 @@ const STORE_DEFAULTS = {
   lastUpdateCheck: 0,
   popupSourceLang: "auto",
   popupTargetLang: "en",
+  autoFixLayout: true,
+  switchSystemLayout: true,
 };
 
 interface SettingsState {
@@ -38,6 +40,8 @@ interface SettingsState {
   openHotkey: string;
   popupHotkey: string;
   uiScale: number;
+  autoFixLayout: boolean;
+  switchSystemLayout: boolean;
 
   setDarkMode: (dark: boolean) => void;
   setAutostart: (auto: boolean) => void;
@@ -49,6 +53,8 @@ interface SettingsState {
   setOpenHotkey: (accel: string) => void;
   setPopupHotkey: (accel: string) => void;
   setUiScale: (scale: number) => void;
+  setAutoFixLayout: (on: boolean) => void;
+  setSwitchSystemLayout: (on: boolean) => void;
   loadFromStore: () => Promise<void>;
   saveToStore: () => Promise<void>;
   clearStore: () => Promise<void>;
@@ -72,6 +78,8 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   openHotkey: "Ctrl+Shift+T",
   popupHotkey: DEFAULT_POPUP_HOTKEY,
   uiScale: 1,
+  autoFixLayout: true,
+  switchSystemLayout: true,
 
   setDarkMode: (dark: boolean) => {
     set({ darkMode: dark });
@@ -100,6 +108,8 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   setPopupHotkey: (accel: string) => set({ popupHotkey: accel }),
   setUiScale: (scale: number) =>
     set({ uiScale: Math.round(clampScale(scale) * 100) / 100 }),
+  setAutoFixLayout: (on: boolean) => set({ autoFixLayout: on }),
+  setSwitchSystemLayout: (on: boolean) => set({ switchSystemLayout: on }),
 
   loadFromStore: async () => {
     try {
@@ -117,6 +127,8 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
           openHotkey: parsed.openHotkey ?? STORE_DEFAULTS.openHotkey,
           popupHotkey: parsed.popupHotkey ?? STORE_DEFAULTS.popupHotkey,
           uiScale: clampScale(parsed.uiScale ?? STORE_DEFAULTS.uiScale),
+          autoFixLayout: parsed.autoFixLayout ?? STORE_DEFAULTS.autoFixLayout,
+          switchSystemLayout: parsed.switchSystemLayout ?? STORE_DEFAULTS.switchSystemLayout,
         });
         if (finalDarkMode) {
           document.documentElement.classList.add("dark");
@@ -148,6 +160,8 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
         openHotkey: state.openHotkey,
         popupHotkey: state.popupHotkey,
         uiScale: state.uiScale,
+        autoFixLayout: state.autoFixLayout,
+        switchSystemLayout: state.switchSystemLayout,
       });
       await invoke("save_settings", { payload });
     } catch (e) {

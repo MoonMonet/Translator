@@ -14,6 +14,7 @@ import SyncStatus from "@/components/SyncStatus";
 import HighlightedText from "@/components/HighlightedText";
 import ResizeHandles from "@/components/ResizeHandles";
 import { wordAt } from "@/lib/align";
+import { fixKeyboardLayout, switchSystemLayout as switchOsLayout } from "@/lib/layout";
 import { useAlignedHighlight, getElementSelection } from "@/hooks/useAlignedHighlight";
 import { useEditSync } from "@/hooks/useEditSync";
 import DropdownPortal from "@/components/DropdownPortal";
@@ -77,6 +78,7 @@ export default function PopupPage() {
   const [isPinned, setIsPinned] = useState(true);
   const [isEditingInput, setIsEditingInput] = useState(false);
   const [replaceError, setReplaceError] = useState<string | null>(null);
+  const [layoutFix, setLayoutFix] = useState<{ original: string; from: string; to: string } | null>(null);
   const initRef = useRef(false);
   const translatorSelectRef = useRef<HTMLDivElement>(null);
   const editTextareaRef = useRef<HTMLTextAreaElement>(null);
@@ -106,8 +108,13 @@ export default function PopupPage() {
       const { readText } = await import(
         "@tauri-apps/plugin-clipboard-manager"
       );
-      const text = await readText();
-      if (text) {
+      const raw = await readText();
+      if (raw) {
+        const layoutSettings = useSettingsStore.getState();
+        const fix = layoutSettings.autoFixLayout ? fixKeyboardLayout(raw) : null;
+        const text = fix ? fix.text : raw;
+        if (fix && layoutSettings.switchSystemLayout) switchOsLayout(fix.to);
+        setLayoutFix(fix ? { original: raw, from: fix.changes[0].from, to: fix.changes[0].to } : null);
         let savedSource: string | undefined;
         let savedTarget: string | undefined;
         try {
@@ -728,6 +735,25 @@ export default function PopupPage() {
           </div>
         )}
       </div>
+
+      {layoutFix && (
+        <div className="px-4 py-1.5 shrink-0 text-[11px] text-secondary border-t border-(--md-outline-variant) flex items-center gap-2">
+          <span className="flex-1 truncate" title={`${layoutFix.from} → ${layoutFix.to}`}>
+            Layout fixed: “{layoutFix.from.length > 18 ? layoutFix.from.slice(0, 17) + "…" : layoutFix.from}” → “
+            {layoutFix.to.length > 18 ? layoutFix.to.slice(0, 17) + "…" : layoutFix.to}”
+          </span>
+          <button
+            onClick={() => {
+              setClipboardText(layoutFix.original);
+              setLayoutFix(null);
+            }}
+            className="shrink-0 underline text-primary hover:opacity-80"
+            title="Use the text exactly as copied"
+          >
+            Undo
+          </button>
+        </div>
+      )}
 
       {replaceError && (
         <div className="px-4 py-1.5 shrink-0 text-[11px] text-error border-t border-(--md-outline-variant) flex items-start gap-2">

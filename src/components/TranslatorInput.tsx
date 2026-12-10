@@ -2,7 +2,9 @@
 
 import { useTranslatorStore } from "@/store/translatorStore";
 import { useRef, useEffect, useLayoutEffect, useState } from "react";
-import { X } from "lucide-react";
+import { X, Undo2, Keyboard } from "lucide-react";
+import { fixKeyboardLayout, switchSystemLayout as switchOsLayout } from "@/lib/layout";
+import { useSettingsStore } from "@/store/settingsStore";
 import { wordAt } from "@/lib/align";
 import { useAlignedHighlight } from "@/hooks/useAlignedHighlight";
 import HighlightedText from "@/components/HighlightedText";
@@ -28,6 +30,69 @@ export default function TranslatorInput() {
   const backdropRef = useRef<HTMLDivElement>(null);
   const lastInputRef = useRef<"mouse" | "key">("key");
   const [box, setBox] = useState({ width: 0, height: 0 });
+
+  const [layoutNotice, setLayoutNotice] = useState<{ from: string; to: string; changes: { from: string; to: string }[] } | null>(null);
+  const layoutOffRef = useRef(false);
+  const layoutStreakRef = useRef(false);
+  const layoutTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
+
+  const applyLayoutFix = (text: string, completeOnly: boolean, caret?: { start: number; end: number }) => {
+    const settings = useSettingsStore.getState();
+    if (!settings.autoFixLayout || layoutOffRef.current) return false;
+    const fix = fixKeyboardLayout(text, {
+      minRun: layoutStreakRef.current ? 1 : 2,
+      onlyCompleteWords: completeOnly,
+    });
+    if (!fix) return false;
+    layoutStreakRef.current = true;
+    setSourceText(fix.text);
+    if (settings.switchSystemLayout) switchOsLayout(fix.to);
+    const last = fix.changes[fix.changes.length - 1];
+    setLayoutNotice((prev) => ({
+      from: last.from,
+      to: last.to,
+      changes: [...(prev?.changes ?? []), ...fix.changes],
+    }));
+    if (caret) {
+      requestAnimationFrame(() => textareaRef.current?.setSelectionRange(caret.start, caret.end));
+    }
+    return true;
+  };
+
+  const handleChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
+    const el = e.target;
+    const text = el.value;
+    const caret = { start: el.selectionStart, end: el.selectionEnd };
+    clearTimeout(layoutTimerRef.current);
+    if (!text.trim()) {
+      layoutOffRef.current = false;
+      layoutStreakRef.current = false;
+      setLayoutNotice(null);
+    }
+    const pasted = (e.nativeEvent as InputEvent).inputType === "insertFromPaste";
+    if (applyLayoutFix(text, !pasted, caret)) return;
+    setSourceText(text);
+    layoutTimerRef.current = setTimeout(() => {
+      const ta = textareaRef.current;
+      const current = useTranslatorStore.getState().sourceText;
+      applyLayoutFix(current, false, ta ? { start: ta.selectionStart, end: ta.selectionEnd } : undefined);
+    }, 500);
+  };
+
+  const undoLayoutFix = () => {
+    if (!layoutNotice) return;
+    layoutOffRef.current = true;
+    layoutStreakRef.current = false;
+    let text = useTranslatorStore.getState().sourceText;
+    for (const c of [...layoutNotice.changes].reverse()) {
+      const at = text.lastIndexOf(c.to);
+      if (at >= 0) text = text.slice(0, at) + c.from + text.slice(at + c.to.length);
+    }
+    setSourceText(text);
+    setLayoutNotice(null);
+  };
+
+  useEffect(() => () => clearTimeout(layoutTimerRef.current), []);
 
   const reverse = useAlignedHighlight({
     sourceText: translatedText,
@@ -111,7 +176,7 @@ export default function TranslatorInput() {
         <textarea
           ref={textareaRef}
           value={sourceText}
-          onChange={(e) => setSourceText(e.target.value)}
+          onChange={handleChange}
           onSelect={(e) => reportSelection(e.currentTarget)}
           onMouseDown={() => (lastInputRef.current = "mouse")}
           onKeyDown={() => (lastInputRef.current = "key")}
@@ -125,16 +190,38 @@ export default function TranslatorInput() {
       <div
         className="flex items-center justify-between px-6 py-3 shrink-0 opacity-80"
       >
-        <div
-          className="flex items-center gap-3 text-xs font-mono text-secondary tracking-widest"
-        >
-          <span>{charCount} chars</span>
-          <span className="text-(--md-outline-variant)">•</span>
-          <span>{wordCount} words</span>
-        </div>
+        {layoutNotice ? (
+          <div className="flex items-center gap-2 text-xs text-secondary min-w-0 animate-fade-in">
+            <Keyboard size={14} className="shrink-0" />
+            <span className="truncate" title={`${layoutNotice.from} → ${layoutNotice.to}`}>
+              Layout fixed: “{layoutNotice.from.length > 24 ? layoutNotice.from.slice(0, 23) + "…" : layoutNotice.from}” →
+              “{layoutNotice.to.length > 24 ? layoutNotice.to.slice(0, 23) + "…" : layoutNotice.to}”
+            </span>
+            <button
+              onClick={undoLayoutFix}
+              className="flex items-center gap-1 shrink-0 underline text-primary hover:opacity-80"
+              title="Keep the text as typed"
+            >
+              <Undo2 size={13} /> Undo
+            </button>
+          </div>
+        ) : (
+          <div
+            className="flex items-center gap-3 text-xs font-mono text-secondary tracking-widest"
+          >
+            <span>{charCount} chars</span>
+            <span className="text-(--md-outline-variant)">•</span>
+            <span>{wordCount} words</span>
+          </div>
+        )}
         {sourceText ? (
           <button
-            onClick={() => clearAll()}
+            onClick={() => {
+              clearAll();
+              layoutOffRef.current = false;
+              layoutStreakRef.current = false;
+              setLayoutNotice(null);
+            }}
             className="md-icon-btn state-layer animate-fade-in w-9 h-9"
             title="Clear text"
           >
