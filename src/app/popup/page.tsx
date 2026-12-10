@@ -146,8 +146,9 @@ export default function PopupPage() {
       try {
         const { getCurrentWindow } = await import("@tauri-apps/api/window");
         const win = getCurrentWindow();
-        unlisten = await win.listen("popup-refresh", () => {
+        unlisten = await win.listen("popup-refresh", async () => {
           reset();
+          await useSettingsStore.getState().loadFromStore();
           setIsEditing(false);
           setIsEditingInput(false);
           readClipboard();
