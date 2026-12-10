@@ -12,6 +12,7 @@ import LanguageSelector from "@/components/LanguageSelector";
 import InteractiveTranslatedText from "@/components/InteractiveTranslatedText";
 import SyncStatus from "@/components/SyncStatus";
 import HighlightedText from "@/components/HighlightedText";
+import ResizeHandles from "@/components/ResizeHandles";
 import { wordAt } from "@/lib/align";
 import { useAlignedHighlight, getElementSelection } from "@/hooks/useAlignedHighlight";
 import { useEditSync } from "@/hooks/useEditSync";
@@ -486,6 +487,7 @@ export default function PopupPage() {
       className="flex flex-col select-none relative bg-surface text-foreground rounded-(--md-shape-md) overflow-clip"
       style={{ height: "100vh", minHeight: 0 }}
     >
+      <ResizeHandles />
       <div
         data-tauri-drag-region
         className="flex items-center justify-between px-4 py-2 shrink-0 bg-surface-high border-b border-(--md-outline-variant) rounded-t-(--md-shape-md)"
