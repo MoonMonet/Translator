@@ -29,7 +29,7 @@ tauri-plugin-updater = "2"
 tauri-plugin-shell = "2"
 tauri-plugin-http = "2"
 tauri-plugin-process = "2"
-reqwest = { version = "0.12", features = ["json"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "charset", "http2", "macos-system-configuration"] }
 tokio = { version = "1", features = ["full"] }
 rdev = "0.5.3"
 semver = "1"
