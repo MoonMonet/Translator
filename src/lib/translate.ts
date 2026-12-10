@@ -11,6 +11,23 @@ export interface TranslationResult {
   translatedText: string;
   detectedLanguage: string | null;
   alternatives: string[];
+  fallbackNotice?: string;
+}
+
+let googleLimitedUntil = 0;
+const GOOGLE_COOLDOWN_MS = 5 * 60 * 1000;
+
+export function isRateLimitError(e: unknown): boolean {
+  const msg = typeof e === "string" ? e : (e as Error)?.message ?? "";
+  return /\b429\b|Too Many Requests/i.test(msg);
+}
+
+export function markGoogleLimited() {
+  googleLimitedUntil = Date.now() + GOOGLE_COOLDOWN_MS;
+}
+
+export function isGoogleLimited(): boolean {
+  return Date.now() < googleLimitedUntil;
 }
 
 export async function translateText(
@@ -21,8 +38,24 @@ export async function translateText(
   apiKey: string,
   useFreeApi: boolean = false
 ): Promise<TranslationResult> {
-  const result = await translateTextRaw(text, from, to, api, apiKey, useFreeApi);
-  return { ...result, detectedLanguage: normalizeLangCode(result.detectedLanguage) };
+  const notice = "Google is limiting requests right now — translated with Microsoft Bing";
+
+  if (api === "google" && isGoogleLimited()) {
+    const result = await translateTextRaw(text, from, to, "bing", "", true);
+    return { ...result, detectedLanguage: normalizeLangCode(result.detectedLanguage), fallbackNotice: notice };
+  }
+
+  try {
+    const result = await translateTextRaw(text, from, to, api, apiKey, useFreeApi);
+    return { ...result, detectedLanguage: normalizeLangCode(result.detectedLanguage) };
+  } catch (e) {
+    if (api === "google" && isRateLimitError(e)) {
+      markGoogleLimited();
+      const result = await translateTextRaw(text, from, to, "bing", "", true);
+      return { ...result, detectedLanguage: normalizeLangCode(result.detectedLanguage), fallbackNotice: notice };
+    }
+    throw e;
+  }
 }
 
 async function translateTextRaw(

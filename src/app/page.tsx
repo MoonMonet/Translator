@@ -39,6 +39,7 @@ export default function Home() {
   const requestIdRef = useRef(0);
   const zoomSaveRef = useRef<ReturnType<typeof setTimeout>>(undefined);
   const [showChangelogModal, setShowChangelogModal] = useState(false);
+  const [fallbackNotice, setFallbackNotice] = useState<string | null>(null);
 
   const persistZoom = useCallback(() => {
     clearTimeout(zoomSaveRef.current);
@@ -161,6 +162,7 @@ export default function Home() {
         isFree
       );
       if (requestId !== requestIdRef.current) return;
+      setFallbackNotice(result.fallbackNotice ?? null);
       setTranslatedText(result.translatedText);
       setAlternatives(result.alternatives);
       if (result.detectedLanguage) {
@@ -398,7 +400,7 @@ export default function Home() {
         <span
           className="text-xs font-mono text-secondary tracking-widest"
         >
-          {isTranslating ? "Translating..." : "Ready"}
+          {isTranslating ? "Translating..." : fallbackNotice ?? "Ready"}
           {!autoTranslate && " — Ctrl+Enter to translate"}
         </span>
         <span>
