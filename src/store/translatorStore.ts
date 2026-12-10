@@ -109,12 +109,21 @@ export const useTranslatorStore = create<TranslatorState>((set, get) => ({
 
   swapLanguages: () => {
     const state = get();
-    if (state.sourceLang === "auto") return;
+    let fromLang = state.sourceLang;
+    if (fromLang === "auto") {
+      const detected = state.detectedLanguage;
+      if (!detected || detected === state.targetLang || !LANGUAGES.some((l) => l.code === detected)) return;
+      fromLang = detected;
+    }
     set({
       sourceLang: state.targetLang,
-      targetLang: state.sourceLang,
+      targetLang: fromLang,
       sourceText: state.translatedText,
       translatedText: state.sourceText,
+      charCount: state.translatedText.length,
+      wordCount: state.translatedText.trim() ? state.translatedText.trim().split(/\s+/).length : 0,
+      detectedLanguage: null,
+      alternatives: [],
     });
   },
 

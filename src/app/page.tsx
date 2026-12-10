@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useCallback, useRef, useState } from "react";
-import { useTranslatorStore, API_PROVIDERS } from "@/store/translatorStore";
+import { useTranslatorStore, API_PROVIDERS, LANGUAGES } from "@/store/translatorStore";
 import { useSettingsStore } from "@/store/settingsStore";
 import { translateText, isFreeProvider } from "@/lib/translate";
 import TranslatorInput from "@/components/TranslatorInput";
@@ -243,6 +243,11 @@ export default function Home() {
   }, []);
 
   const currentProvider = API_PROVIDERS.find((p) => p.id === activeApi);
+  const detectedLanguage = useTranslatorStore((s) => s.detectedLanguage);
+  const canSwapDetected =
+    !!detectedLanguage &&
+    detectedLanguage !== targetLang &&
+    LANGUAGES.some((l) => l.code === detectedLanguage);
 
   return (
     <div className="h-screen w-screen p-0.5 bg-transparent">
@@ -347,7 +352,7 @@ export default function Home() {
 
             <button
               onClick={handleSwap}
-              disabled={sourceLang === "auto"}
+              disabled={sourceLang === "auto" && !canSwapDetected}
               className={`md-icon-btn state-layer text-primary z-0 ${!isResetting ? "transition-all duration-300" : ""} ${isSwapping ? "rotate-180 scale-90 opacity-40" : "hover:scale-110"}`}
               title="Swap languages"
             >
