@@ -60,6 +60,11 @@ interface TranslatorState {
   charCount: number;
   wordCount: number;
   alternatives: string[];
+  sourceSelection: { start: number; end: number } | null;
+  targetSelection: { start: number; end: number } | null;
+  sourceMatch: { start: number; end: number } | null;
+  sourceSelectionIsClick: boolean;
+  lockedPair: { source: string; sourceLang: string; targetLang: string; api: ApiProvider } | null;
 
   setSourceText: (text: string) => void;
   setTranslatedText: (text: string) => void;
@@ -71,6 +76,11 @@ interface TranslatorState {
   setAutoTranslate: (auto: boolean) => void;
   setActiveApi: (api: ApiProvider) => void;
   setAlternatives: (alternatives: string[]) => void;
+  setSourceSelection: (sel: { start: number; end: number } | null, isClick?: boolean) => void;
+  setTargetSelection: (sel: { start: number; end: number } | null) => void;
+  setSourceMatch: (r: { start: number; end: number } | null) => void;
+  setSyncedTexts: (source: string, translation: string) => void;
+  isTranslationLocked: () => boolean;
   swapLanguages: () => void;
   clearAll: () => void;
 }
@@ -88,16 +98,24 @@ export const useTranslatorStore = create<TranslatorState>((set, get) => ({
   charCount: 0,
   wordCount: 0,
   alternatives: [],
+  sourceSelection: null,
+  targetSelection: null,
+  sourceMatch: null,
+  sourceSelectionIsClick: false,
+  lockedPair: null,
 
   setSourceText: (text: string) =>
     set({
       sourceText: text,
+      sourceSelection: null,
+      targetSelection: null,
       charCount: text.length,
       wordCount: text.trim() ? text.trim().split(/\s+/).length : 0,
       error: null,
     }),
 
-  setTranslatedText: (text: string) => set({ translatedText: text }),
+  setTranslatedText: (text: string) =>
+    set((state) => (state.translatedText === text ? {} : { translatedText: text, targetSelection: null })),
   setSourceLang: (lang: string) => set({ sourceLang: lang }),
   setTargetLang: (lang: string) => set({ targetLang: lang }),
   setIsTranslating: (loading: boolean) => set({ isTranslating: loading }),
@@ -106,6 +124,56 @@ export const useTranslatorStore = create<TranslatorState>((set, get) => ({
   setAutoTranslate: (auto: boolean) => set({ autoTranslate: auto }),
   setActiveApi: (api: ApiProvider) => set({ activeApi: api }),
   setAlternatives: (alternatives: string[]) => set({ alternatives }),
+  setSyncedTexts: (source: string, translation: string) => {
+    const state = get();
+    set({
+      sourceText: source,
+      translatedText: translation,
+      charCount: source.length,
+      wordCount: source.trim() ? source.trim().split(/\s+/).length : 0,
+      sourceSelection: null,
+      targetSelection: null,
+      error: null,
+      lockedPair: { source, sourceLang: state.sourceLang, targetLang: state.targetLang, api: state.activeApi },
+    });
+  },
+
+  isTranslationLocked: () => {
+    const { lockedPair, sourceText, sourceLang, targetLang, activeApi } = get();
+    return (
+      !!lockedPair &&
+      lockedPair.source === sourceText &&
+      lockedPair.sourceLang === sourceLang &&
+      lockedPair.targetLang === targetLang &&
+      lockedPair.api === activeApi
+    );
+  },
+
+  setSourceSelection: (sel, isClick = false) => {
+    const { sourceSelection: cur, sourceSelectionIsClick, targetSelection } = get();
+    if (cur?.start === sel?.start && cur?.end === sel?.end && sourceSelectionIsClick === isClick) return;
+    set({
+      sourceSelection: sel,
+      sourceSelectionIsClick: !!sel && isClick,
+      targetSelection: sel ? null : targetSelection,
+    });
+  },
+
+  setSourceMatch: (r) => {
+    const cur = get().sourceMatch;
+    if (cur?.start === r?.start && cur?.end === r?.end) return;
+    set({ sourceMatch: r });
+  },
+
+  setTargetSelection: (sel) => {
+    const { targetSelection: cur, sourceSelection } = get();
+    if (cur?.start === sel?.start && cur?.end === sel?.end) return;
+    set({
+      targetSelection: sel,
+      sourceSelection: sel ? null : sourceSelection,
+      sourceSelectionIsClick: sel ? false : get().sourceSelectionIsClick,
+    });
+  },
 
   swapLanguages: () => {
     const state = get();
@@ -124,6 +192,8 @@ export const useTranslatorStore = create<TranslatorState>((set, get) => ({
       wordCount: state.translatedText.trim() ? state.translatedText.trim().split(/\s+/).length : 0,
       detectedLanguage: null,
       alternatives: [],
+      sourceSelection: null,
+      targetSelection: null,
     });
   },
 
@@ -136,5 +206,7 @@ export const useTranslatorStore = create<TranslatorState>((set, get) => ({
       charCount: 0,
       wordCount: 0,
       alternatives: [],
+      sourceSelection: null,
+      targetSelection: null,
     }),
 }));

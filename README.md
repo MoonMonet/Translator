@@ -35,6 +35,8 @@ It uses a sleek Material Design 3 interface, lives quietly in your system tray, 
 - **Instant Language Swap:** Easily reverse the target and source languages with a single button press.
 - **Beautiful & Fluid:** Complete with a gorgeous dark/light theme, micro-animations, and smooth window transitions.
 - **Auto-Detect & Auto-Translate:** Just paste or type. It figures out the language and translates as you go.
+- **See what matches what:** Select a word or phrase in the source and the matching sentence and phrase light up in the translation (main window and popup).
+- **Edit the translation, the source follows:** Click a word for alternatives or type your own, or edit the whole translation; the change is carried back into the source text (with Undo).
 
 ## 🐧 Linux Support
 

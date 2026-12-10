@@ -1,241 +1,104 @@
 "use client";
 
 import { useTranslatorStore } from "@/store/translatorStore";
-import { Copy, Check, TriangleAlert, ChevronUp, ChevronDown, Sparkles } from "lucide-react";
+import { Copy, Check, TriangleAlert, Pencil } from "lucide-react";
 import { useState, useRef, useEffect } from "react";
-
-function WordTokenWithPopup({
-  token,
-  isOpen,
-  isClosing,
-  onClick,
-  onSelectAlternative,
-  wordState,
-}: {
-  token: string;
-  isOpen: boolean;
-  isClosing: boolean;
-  onClick: () => void;
-  onSelectAlternative: (replacement: string) => void;
-  wordState?: { loading: boolean; alts: string[] };
-}) {
-  const tokenRef = useRef<HTMLSpanElement>(null);
-  const [popupStyle, setPopupStyle] = useState<React.CSSProperties>({});
-
-  useEffect(() => {
-    if (isOpen && tokenRef.current) {
-      const rect = tokenRef.current.getBoundingClientRect();
-      const windowWidth = window.innerWidth;
-      const popupWidth = 256;
-
-      if (rect.left + popupWidth > windowWidth - 20) {
-        setPopupStyle({ right: "0px", left: "auto" });
-      } else {
-        setPopupStyle({ left: "0px", right: "auto" });
-      }
-    }
-  }, [isOpen]);
-
-  return (
-    <span ref={tokenRef} className="relative inline-block max-w-full break-words [overflow-wrap:anywhere]">
-      <span
-        onClick={onClick}
-        className={`transition-all duration-150 rounded px-0.5 -mx-0.5 cursor-pointer inline ${
-          isOpen
-            ? "text-[var(--md-primary)] bg-[var(--md-primary-container)]/70 font-medium"
-            : "hover:text-[var(--md-primary)] hover:bg-[var(--md-primary-container)]/40"
-        }`}
-      >
-        {token}
-      </span>
-
-      {isOpen && (
-        <div
-          style={{ ...popupStyle, boxShadow: "var(--md-elevation-3)" }}
-          className={`absolute z-50 top-full mt-1.5 w-64 max-w-[calc(100vw-2.5rem)] rounded-xl p-3 shadow-xl border border-[var(--md-outline-variant)]/30 bg-[var(--md-surface-container-high)] backdrop-blur-xl ${
-            isClosing ? "animate-collapse-morph" : "animate-expand-morph"
-          }`}
-        >
-          <div className="flex items-center justify-between text-xs font-semibold pb-2 border-b border-[var(--md-outline-variant)]/20 text-[var(--md-primary)]">
-            <div className="flex items-center gap-1.5 overflow-hidden">
-              <Sparkles size={13} className="shrink-0" />
-              <span className="truncate">{token}</span>
-            </div>
-            <span className="text-[11px] font-medium opacity-80 shrink-0 ml-2" style={{ color: "var(--md-on-surface-variant)" }}>
-              Alternatives
-            </span>
-          </div>
-
-          <div className="pt-2.5">
-            {wordState?.loading ? (
-              <div className="flex flex-col gap-1.5 py-1">
-                <div className="skeleton h-5 w-full rounded-md" />
-                <div className="skeleton h-5 w-3/4 rounded-md" />
-              </div>
-            ) : wordState?.alts && wordState.alts.length > 0 ? (
-              <div
-                className={
-                  wordState.alts.length > 3
-                    ? "grid grid-cols-2 gap-1.5 max-h-40 overflow-y-auto"
-                    : "flex flex-wrap gap-1.5 max-h-40 overflow-y-auto"
-                }
-              >
-                {wordState.alts.map((alt, altIdx) => (
-                  <button
-                    key={altIdx}
-                    type="button"
-                    onClick={() => onSelectAlternative(alt)}
-                    className="text-left px-2.5 py-1.5 rounded-lg text-xs font-medium bg-[var(--md-surface-container-highest)] hover:bg-[var(--md-primary-container)] hover:text-[var(--md-on-primary-container)] transition-all cursor-pointer truncate"
-                    title={`Use "${alt}"`}
-                  >
-                    {alt}
-                  </button>
-                ))}
-              </div>
-            ) : (
-              <div className="text-xs py-1 opacity-70 italic text-[var(--md-on-surface-variant)]">
-                No word alternatives available
-              </div>
-            )}
-          </div>
-        </div>
-      )}
-    </span>
-  );
-}
-
-function InteractiveTranslatedText({
-  translatedText,
-  alternatives,
-  onSelectAlternative,
-}: {
-  translatedText: string;
-  alternatives: string[];
-  onSelectAlternative: (alt: string) => void;
-}) {
-  const [activeWordIdx, setActiveWordIdx] = useState<number | null>(null);
-  const [closingWordIdx, setClosingWordIdx] = useState<number | null>(null);
-  const containerRef = useRef<HTMLDivElement>(null);
-  const [wordAltsMap, setWordAltsMap] = useState<Record<number, { loading: boolean; alts: string[] }>>({});
-  const { targetLang } = useTranslatorStore();
-
-  const tokens = translatedText.split(/(\s+)/);
-
-  const closePopup = (idxToClose?: number) => {
-    const target = idxToClose ?? activeWordIdx;
-    if (target === null) return;
-    setClosingWordIdx(target);
-    setTimeout(() => {
-      setActiveWordIdx(null);
-      setClosingWordIdx(null);
-    }, 180);
-  };
-
-  useEffect(() => {
-    const handleClickOutside = (e: MouseEvent) => {
-      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
-        closePopup();
-      }
-    };
-    document.addEventListener("mousedown", handleClickOutside);
-    return () => document.removeEventListener("mousedown", handleClickOutside);
-  }, [activeWordIdx]);
-
-  const fetchWordAlternatives = async (wordIdx: number, wordToken: string) => {
-    const cleanWord = wordToken.replace(/[^\p{L}\p{N}]/gu, "").trim();
-    if (!cleanWord) return;
-
-    setWordAltsMap((prev) => ({ ...prev, [wordIdx]: { loading: true, alts: [] } }));
-
-    try {
-      const { invoke } = await import("@tauri-apps/api/core");
-      const result = await invoke<{ alternatives: string[]; translated_text: string }>("translate_text", {
-        request: {
-          text: cleanWord,
-          from: "auto",
-          to: targetLang || "en",
-          api: "google",
-          api_key: "",
-          use_free_api: true,
-        },
-      });
-
-      const uniqueAlts = Array.from(
-        new Set(
-          [result.translated_text, ...(result.alternatives || [])]
-            .map((s) => s.trim())
-            .filter((s) => s.length > 0 && s.toLowerCase() !== cleanWord.toLowerCase())
-        )
-      );
-
-      setWordAltsMap((prev) => ({
-        ...prev,
-        [wordIdx]: { loading: false, alts: uniqueAlts },
-      }));
-    } catch {
-      setWordAltsMap((prev) => ({
-        ...prev,
-        [wordIdx]: { loading: false, alts: [] },
-      }));
-    }
-  };
-
-  const handleWordClick = (wordIdx: number, wordToken: string) => {
-    if (activeWordIdx === wordIdx) {
-      closePopup(wordIdx);
-    } else {
-      setClosingWordIdx(null);
-      setActiveWordIdx(wordIdx);
-      if (!wordAltsMap[wordIdx]) {
-        fetchWordAlternatives(wordIdx, wordToken);
-      }
-    }
-  };
-
-  const handleWordSelect = (wordIdx: number, replacement: string) => {
-    const newTokens = [...tokens];
-    newTokens[wordIdx] = replacement;
-    onSelectAlternative(newTokens.join(""));
-    closePopup(wordIdx);
-  };
-
-  return (
-    <div ref={containerRef} className="relative w-full leading-relaxed break-words [overflow-wrap:anywhere]">
-      {tokens.map((token, idx) => {
-        const isWhitespace = /^\s+$/.test(token);
-        if (isWhitespace) {
-          return <span key={idx}>{token}</span>;
-        }
-
-        const isActive = activeWordIdx === idx;
-        const isClosing = closingWordIdx === idx;
-        const isOpen = isActive || isClosing;
-
-        return (
-          <WordTokenWithPopup
-            key={idx}
-            token={token}
-            isOpen={isOpen}
-            isClosing={isClosing}
-            onClick={() => handleWordClick(idx, token)}
-            onSelectAlternative={(replacement) => handleWordSelect(idx, replacement)}
-            wordState={wordAltsMap[idx]}
-          />
-        );
-      })}
-    </div>
-  );
-}
+import InteractiveTranslatedText from "@/components/InteractiveTranslatedText";
+import SyncStatus from "@/components/SyncStatus";
+import { useAlignedHighlight } from "@/hooks/useAlignedHighlight";
+import { useEditSync } from "@/hooks/useEditSync";
 
 export default function TranslatorOutput() {
-  const { translatedText, alternatives, isTranslating, error, setTranslatedText } =
-    useTranslatorStore();
+  const { translatedText, isTranslating, error, sourceText } = useTranslatorStore();
+  const sourceSelection = useTranslatorStore((s) => s.sourceSelection);
+  const sourceLang = useTranslatorStore((s) => s.sourceLang);
+  const targetLang = useTranslatorStore((s) => s.targetLang);
+  const detectedLanguage = useTranslatorStore((s) => s.detectedLanguage);
+  const resolvedSourceLang = sourceLang === "auto" ? detectedLanguage ?? "" : sourceLang;
+
+  const highlight = useAlignedHighlight({
+    sourceText,
+    translatedText,
+    selection: sourceSelection,
+    sourceLang: resolvedSourceLang,
+    targetLang,
+  });
   const [copied, setCopied] = useState(false);
 
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState("");
+  const committedRef = useRef("");
+  const commitTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const editorRef = useRef<HTMLTextAreaElement>(null);
+
+  const { sync, applyEdit: syncEdit, undo } = useEditSync({
+    getSnapshot: () => {
+      const st = useTranslatorStore.getState();
+      return {
+        source: st.sourceText,
+        translation: st.translatedText,
+        sourceLang: st.sourceLang === "auto" ? st.detectedLanguage : st.sourceLang,
+        targetLang: st.targetLang,
+        selection: st.sourceSelection,
+      };
+    },
+    write: (source, translation) => useTranslatorStore.getState().setSyncedTexts(source, translation),
+    phrase: highlight.phrase,
+    getHint: () => {
+      const st = useTranslatorStore.getState();
+      if (st.targetSelection && st.sourceMatch) {
+        return { source: st.sourceMatch, target: st.targetSelection };
+      }
+      return null;
+    },
+    sourceText,
+    isLocked: () => useTranslatorStore.getState().isTranslationLocked(),
+  });
+
+  const applyEdit = (newText: string) => {
+    committedRef.current = newText;
+    syncEdit(newText);
+  };
+
+  const undoSync = () => {
+    const restored = undo();
+    if (restored === null) return;
+    committedRef.current = restored;
+    if (editing) setDraft(restored);
+  };
+
+  const flushDraft = () => {
+    clearTimeout(commitTimerRef.current);
+    if (draft !== committedRef.current) applyEdit(draft);
+  };
+
+  const startEditing = () => {
+    if (!translatedText || isTranslating) return;
+    committedRef.current = translatedText;
+    setDraft(translatedText);
+    setEditing(true);
+    setTimeout(() => editorRef.current?.focus(), 30);
+  };
+
+  const stopEditing = () => {
+    flushDraft();
+    setEditing(false);
+  };
+
+  useEffect(() => {
+    if (editing && translatedText !== committedRef.current) {
+      committedRef.current = translatedText;
+      setDraft(translatedText);
+    }
+  }, [translatedText, editing]);
+
+  useEffect(() => () => clearTimeout(commitTimerRef.current), []);
+
   const handleCopy = async () => {
-    if (!translatedText) return;
+    const text = editing ? draft : translatedText;
+    if (!text) return;
     try {
-      await navigator.clipboard.writeText(translatedText);
+      await navigator.clipboard.writeText(text);
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
     } catch {
@@ -243,7 +106,7 @@ export default function TranslatorOutput() {
         const { writeText } = await import(
           "@tauri-apps/plugin-clipboard-manager"
         );
-        await writeText(translatedText);
+        await writeText(text);
         setCopied(true);
         setTimeout(() => setCopied(false), 2000);
       } catch (e) {
@@ -278,12 +141,39 @@ export default function TranslatorOutput() {
               </a>
             </div>
           </div>
+        ) : editing ? (
+          <textarea
+            ref={editorRef}
+            value={draft}
+            onChange={(e) => {
+              const value = e.target.value;
+              setDraft(value);
+              clearTimeout(commitTimerRef.current);
+              commitTimerRef.current = setTimeout(() => applyEdit(value), 1000);
+            }}
+            onBlur={flushDraft}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") {
+                e.preventDefault();
+                stopEditing();
+              }
+            }}
+            spellCheck={false}
+            className="w-full h-full min-h-full resize-none bg-transparent outline-none text-[15px] leading-relaxed tracking-wide text-foreground caret-primary"
+          />
         ) : translatedText ? (
-          <div key={translatedText} className="animate-fade-in relative whitespace-pre-wrap">
+          <div
+            key={translatedText}
+            className="animate-fade-in relative whitespace-pre-wrap"
+            onDoubleClick={startEditing}
+            title="Click a word for alternatives, double-click to edit"
+          >
             <InteractiveTranslatedText
               translatedText={translatedText}
-              alternatives={alternatives}
-              onSelectAlternative={(alt) => setTranslatedText(alt)}
+              onSelectAlternative={(alt) => applyEdit(alt)}
+              highlight={highlight}
+              targetLang={targetLang}
+              onPickRange={(r) => useTranslatorStore.getState().setTargetSelection(r)}
             />
           </div>
         ) : (
@@ -300,35 +190,59 @@ export default function TranslatorOutput() {
       </div>
 
       {translatedText && !isTranslating && (
-        <div className="shrink-0 flex items-center justify-end px-6 py-3 pb-6">
-          <button
-            onClick={handleCopy}
-            className="md-chip state-layer"
-            style={
-              copied
-                ? {
-                    background: "var(--md-primary-container)",
-                    color: "var(--md-on-primary-container)",
-                    borderColor: "transparent",
-                  }
-                : {
-                    background: "var(--md-surface-container-high)",
-                    borderColor: "transparent",
-                  }
-            }
-          >
-            {copied ? (
-              <>
-                <Check size={16} />
-                Copied!
-              </>
-            ) : (
-              <>
-                <Copy size={16} />
-                Copy
-              </>
-            )}
-          </button>
+        <div className="shrink-0 flex items-center justify-between gap-3 px-6 py-3 pb-6">
+          <div className="min-w-0 flex-1 text-xs text-secondary">
+            <SyncStatus sync={sync} onUndo={undoSync} />
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              onClick={editing ? stopEditing : startEditing}
+              className="md-chip state-layer"
+              title={editing ? "Finish editing (Esc)" : "Edit translation — changes are carried into the source"}
+              style={
+                editing
+                  ? {
+                      background: "var(--md-primary-container)",
+                      color: "var(--md-on-primary-container)",
+                      borderColor: "transparent",
+                    }
+                  : { background: "var(--md-surface-container-high)", borderColor: "transparent" }
+              }
+            >
+              {editing ? <Check size={16} /> : <Pencil size={16} />}
+              {editing ? "Done" : "Edit"}
+            </button>
+
+            <button
+              onClick={handleCopy}
+              className="md-chip state-layer"
+              style={
+                copied
+                  ? {
+                      background: "var(--md-primary-container)",
+                      color: "var(--md-on-primary-container)",
+                      borderColor: "transparent",
+                    }
+                  : {
+                      background: "var(--md-surface-container-high)",
+                      borderColor: "transparent",
+                    }
+              }
+            >
+              {copied ? (
+                <>
+                  <Check size={16} />
+                  Copied!
+                </>
+              ) : (
+                <>
+                  <Copy size={16} />
+                  Copy
+                </>
+              )}
+            </button>
+          </div>
         </div>
       )}
     </div>

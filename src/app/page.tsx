@@ -178,6 +178,7 @@ export default function Home() {
 
   useEffect(() => {
     if (!autoTranslate || !sourceText.trim()) return;
+    if (useTranslatorStore.getState().isTranslationLocked()) return;
 
     clearTimeout(debounceRef.current);
     debounceRef.current = setTimeout(() => doTranslate(), 800);

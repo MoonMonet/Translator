@@ -9,6 +9,12 @@ import { translateText, validateApiKey, isFreeProvider } from "@/lib/translate";
 import { detectLanguage, pickFallbackTarget } from "@/lib/detect";
 import { loadCache } from "@/lib/settingsCache";
 import LanguageSelector from "@/components/LanguageSelector";
+import InteractiveTranslatedText from "@/components/InteractiveTranslatedText";
+import SyncStatus from "@/components/SyncStatus";
+import HighlightedText from "@/components/HighlightedText";
+import { wordAt } from "@/lib/align";
+import { useAlignedHighlight, getElementSelection } from "@/hooks/useAlignedHighlight";
+import { useEditSync } from "@/hooks/useEditSync";
 import DropdownPortal from "@/components/DropdownPortal";
 import {
   X,
@@ -39,6 +45,12 @@ export default function PopupPage() {
     showKeyInput,
     keyInputValue,
     keySaveStatus,
+    detectedLanguage,
+    sourceSelection,
+    sourceSelectionIsClick,
+    targetSelection,
+    setSourceSelection,
+    setTargetSelection,
     setDetectedLanguage,
     setClipboardText,
     setTranslatedText,
@@ -213,6 +225,7 @@ export default function PopupPage() {
   }, [setTranslatedText, setIsTranslating, setError, setTargetLang, setDetectedLanguage]);
 
   useEffect(() => {
+    if (usePopupStore.getState().isTranslationLocked()) return;
     if (clipboardText && clipboardText !== "(Could not read clipboard)") {
       if (isEditingInput) {
         if (retranslateTimerRef.current) clearTimeout(retranslateTimerRef.current);
@@ -227,6 +240,116 @@ export default function PopupPage() {
       }
     }
   }, [clipboardText, sourceLang, targetLang, activeApi, doTranslate, isEditingInput]);
+
+  const sourceParagraphRef = useRef<HTMLParagraphElement>(null);
+  const committedRef = useRef("");
+  const commitTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const hasSource = !!clipboardText && clipboardText !== "(Could not read clipboard)";
+
+  const highlight = useAlignedHighlight({
+    sourceText: hasSource ? clipboardText : "",
+    translatedText,
+    selection: sourceSelection,
+    sourceLang: sourceLang === "auto" ? detectedLanguage ?? "" : sourceLang,
+    targetLang,
+  });
+
+  const resolvedSourceLang = sourceLang === "auto" ? detectedLanguage ?? "" : sourceLang;
+  const reverse = useAlignedHighlight({
+    sourceText: translatedText,
+    translatedText: hasSource ? clipboardText : "",
+    selection: targetSelection,
+    sourceLang: targetLang,
+    targetLang: resolvedSourceLang,
+  });
+  const reversePhraseRef = useRef(reverse.phrase);
+  reversePhraseRef.current = reverse.phrase;
+
+  useEffect(() => {
+    const mark = sourceParagraphRef.current?.querySelector(".align-phrase, .align-sentence");
+    mark?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  }, [reverse.phrase, reverse.sentence]);
+
+  const { sync, applyEdit: syncEdit, undo } = useEditSync({
+    getSnapshot: () => {
+      const st = usePopupStore.getState();
+      return {
+        source: st.clipboardText,
+        translation: st.translatedText,
+        sourceLang: st.sourceLang === "auto" ? st.detectedLanguage : st.sourceLang,
+        targetLang: st.targetLang,
+        selection: st.sourceSelection,
+      };
+    },
+    write: (source, translation) => usePopupStore.getState().setSyncedTexts(source, translation),
+    phrase: highlight.phrase,
+    getHint: () => {
+      const sel = usePopupStore.getState().targetSelection;
+      const src = reversePhraseRef.current;
+      return sel && src ? { source: src, target: sel } : null;
+    },
+    sourceText: clipboardText,
+    isLocked: () => usePopupStore.getState().isTranslationLocked(),
+  });
+
+  const applyEdit = (newText: string) => {
+    if (!hasSource) return;
+    committedRef.current = newText;
+    syncEdit(newText);
+  };
+
+  const flushEdit = () => {
+    clearTimeout(commitTimerRef.current);
+    if (isEditing && editText !== committedRef.current) applyEdit(editText);
+  };
+
+  const handleUndo = () => {
+    const restored = undo();
+    if (restored === null) return;
+    committedRef.current = restored;
+    if (isEditing) setEditText(restored);
+  };
+
+  useEffect(() => () => clearTimeout(commitTimerRef.current), []);
+
+  useEffect(() => {
+    if (isEditing && translatedText !== committedRef.current) {
+      committedRef.current = translatedText;
+      setEditText(translatedText);
+    }
+  }, [translatedText, isEditing]);
+
+  const reportSourceSelection = () => {
+    const sel = getElementSelection(sourceParagraphRef.current);
+    if (sel) setSourceSelection(sel);
+  };
+
+  const pickSourceWordAt = (x: number, y: number) => {
+    const el = sourceParagraphRef.current;
+    if (!el || !hasSource) return;
+    const doc = document as Document & {
+      caretRangeFromPoint?: (x: number, y: number) => globalThis.Range | null;
+      caretPositionFromPoint?: (x: number, y: number) => { offsetNode: Node; offset: number } | null;
+    };
+    let node: Node | null = null;
+    let offset = 0;
+    const r = doc.caretRangeFromPoint?.(x, y);
+    if (r) {
+      node = r.startContainer;
+      offset = r.startOffset;
+    } else {
+      const p = doc.caretPositionFromPoint?.(x, y);
+      if (p) {
+        node = p.offsetNode;
+        offset = p.offset;
+      }
+    }
+    if (!node || !el.contains(node)) return;
+    const pre = document.createRange();
+    pre.selectNodeContents(el);
+    pre.setEnd(node, offset);
+    setSourceSelection(wordAt(clipboardText, pre.toString().length), true);
+  };
 
   const handleCopy = async () => {
     const textToCopy = isEditing ? editText : translatedText;
@@ -321,6 +444,8 @@ export default function PopupPage() {
   };
 
   const handleStartEdit = () => {
+    if (!translatedText) return;
+    committedRef.current = translatedText;
     setEditText(translatedText);
     setIsEditing(true);
     setTimeout(() => {
@@ -474,8 +599,13 @@ export default function PopupPage() {
             }}
             onKeyDown={(e) => {
               if (e.key === "Escape") {
+                e.stopPropagation();
                 setIsEditingInput(false);
               }
+            }}
+            onSelect={(e) => {
+              const { selectionStart: start, selectionEnd: end, value } = e.currentTarget;
+              setSourceSelection(start !== end && value.slice(start, end).trim() ? { start, end } : null);
             }}
             className="w-full leading-snug text-xs text-secondary bg-transparent border-none outline-none resize-none select-text"
             rows={1}
@@ -489,13 +619,33 @@ export default function PopupPage() {
           />
         ) : (
           <p
-            className="leading-snug line-clamp-3 text-xs text-secondary cursor-text select-text"
-            onClick={() => {
+            ref={sourceParagraphRef}
+            className="leading-snug text-xs text-secondary cursor-text select-text whitespace-pre-wrap"
+            onMouseUp={reportSourceSelection}
+            onKeyUp={reportSourceSelection}
+            onClick={(e) => {
+              if (getElementSelection(sourceParagraphRef.current)) return;
+              pickSourceWordAt(e.clientX, e.clientY);
+            }}
+            onDoubleClick={() => {
+              setSourceSelection(null);
               setIsEditingInput(true);
               setTimeout(() => inputTextareaRef.current?.focus(), 50);
             }}
+            title="Click a word or select text to highlight its translation, double-click to edit"
           >
-            {clipboardText || "No clipboard text"}
+            {hasSource ? (
+              <HighlightedText
+                text={clipboardText}
+                marks={[
+                  { range: reverse.sentence, className: "align-sentence" },
+                  { range: reverse.phrase, className: "align-phrase" },
+                  { range: sourceSelectionIsClick ? sourceSelection : null, className: "align-self" },
+                ]}
+              />
+            ) : (
+              clipboardText || "No clipboard text"
+            )}
           </p>
         )}
       </div>
@@ -530,16 +680,40 @@ export default function PopupPage() {
           <textarea
             ref={editTextareaRef}
             value={editText}
-            onChange={(e) => setEditText(e.target.value)}
-            className="w-full h-full leading-snug text-[13px] text-foreground bg-transparent border-none outline-none resize-none"
+            onChange={(e) => {
+              const value = e.target.value;
+              setEditText(value);
+              clearTimeout(commitTimerRef.current);
+              commitTimerRef.current = setTimeout(() => applyEdit(value), 1000);
+            }}
+            onBlur={flushEdit}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") {
+                e.stopPropagation();
+                e.preventDefault();
+                flushEdit();
+                setIsEditing(false);
+              }
+            }}
+            spellCheck={false}
+            className="w-full h-full leading-snug text-[13px] text-foreground bg-transparent border-none outline-none resize-none select-text"
           />
         ) : (
           <div className="flex items-start gap-2">
-            <p
-              className="leading-snug text-[13px] text-foreground flex-1"
+            <div
+              className="leading-snug text-[13px] text-foreground flex-1 min-w-0 whitespace-pre-wrap"
+              onDoubleClick={handleStartEdit}
             >
-              {translatedText}
-            </p>
+              <InteractiveTranslatedText
+                key={translatedText}
+                translatedText={translatedText}
+                onSelectAlternative={applyEdit}
+                highlight={highlight}
+                targetLang={targetLang}
+                onPickRange={setTargetSelection}
+                compact
+              />
+            </div>
             {translatedText && (
               <button
                 onClick={handleStartEdit}
@@ -559,6 +733,12 @@ export default function PopupPage() {
           <button onClick={() => setReplaceError(null)} className="shrink-0 opacity-80 hover:opacity-100" title="Dismiss">
             <X size={12} />
           </button>
+        </div>
+      )}
+
+      {sync.status !== "idle" && (
+        <div className="px-4 py-1.5 shrink-0 text-[11px] text-secondary border-t border-(--md-outline-variant)">
+          <SyncStatus sync={sync} onUndo={handleUndo} compact />
         </div>
       )}
 
