@@ -354,39 +354,22 @@ impl TranslationProvider for Bing {
         client: &reqwest::Client,
         req: &TranslateRequest,
     ) -> Result<TranslateResponse, String> {
-        let token = client
-            .get("https://edge.microsoft.com/translate/auth")
-            .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36 Edg/130.0.0.0")
-            .send()
-            .await
-            .map_err(|e| format!("Failed to get Bing auth token: {}", e))?
-            .text()
-            .await
-            .map_err(|e| format!("Failed to read Bing auth token: {}", e))?;
+        let from = if req.from == "auto" { String::new() } else { bing_lang_code(&req.from) };
+        let to = bing_lang_code(&req.to);
 
-        let mut url = format!(
-            "https://api-edge.cognitive.microsofttranslator.com/translate?api-version=3.0&to={}",
-            req.to
-        );
-        if req.from != "auto" {
-            url.push_str(&format!("&from={}", req.from));
-        }
+        let body = serde_json::json!([escape_html_text(&req.text)]);
 
         let response = client
-            .post(&url)
-            .header("Authorization", format!("Bearer {}", token.trim()))
+            .post("https://edge.microsoft.com/translate/translatetext")
+            .query(&[("from", from.as_str()), ("to", to.as_str()), ("isEnterpriseClient", "false")])
             .header("Content-Type", "application/json")
-            .json(&serde_json::json!([{"Text": req.text}]))
+            .json(&body)
             .send()
             .await
             .map_err(|e| format!("Bing request failed: {}", e))?;
 
         if !response.status().is_success() {
-            return Err(format!(
-                "Bing API error ({}): {}",
-                response.status(),
-                response.text().await.unwrap_or_default()
-            ));
+            return Err(provider_error("Bing", response).await);
         }
 
         let items: Vec<BingResponseItem> = response
@@ -400,7 +383,7 @@ impl TranslationProvider for Bing {
             .ok_or("No translation found in Bing response")?;
 
         Ok(TranslateResponse {
-            translated_text: translation.text.clone(),
+            translated_text: unescape_html_text(&translation.text),
             detected_language: item
                 .detected_language
                 .as_ref()
@@ -412,6 +395,27 @@ impl TranslationProvider for Bing {
     async fn validate(_client: &reqwest::Client, _api_key: &str) -> Result<bool, String> {
         Ok(true)
     }
+}
+
+fn bing_lang_code(lang: &str) -> String {
+    match lang.to_lowercase().as_str() {
+        "zh" | "zh-cn" => "zh-Hans".to_string(),
+        "zh-tw" => "zh-Hant".to_string(),
+        "no" | "nb" => "nb".to_string(),
+        other => other.to_string(),
+    }
+}
+
+fn escape_html_text(text: &str) -> String {
+    text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+}
+
+fn unescape_html_text(text: &str) -> String {
+    text.replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&amp;", "&")
 }
 
 // lara
